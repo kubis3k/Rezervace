@@ -1,3 +1,7 @@
+# CANONICAL
+
+Version: 2026-07-24
+
 # BUILD FÁZE 3 — BOOKING CORE
 
 > Navazuje na `docs/SPEC.md` (§8, §19) a `docs/PHASE-2.md`. Když si dokumenty odporují, platí tento pro fázi 3 a **řekni mi to nahlas**.
@@ -60,6 +64,12 @@ tests/
 
 ```ts
 export type BookingErrorCode =
+  | "INVALID_INPUT"         // 400, Zod validace; vracej field-level detail,
+                            //      ale nikdy surové Zod interní zprávy
+  | "CONSENT_REQUIRED"      // 400, consentAcknowledged !== true
+                            //      SAMOSTATNÝ kód, ne součást INVALID_INPUT:
+                            //      souhlas je právní artefakt (SPEC §16) a UI
+                            //      má podbarvit checkbox, ne pole formuláře
   | "SLOT_TAKEN"            // 409, MUSÍ vracet alternatives
   | "SLOT_INVALID"          // 409, slot neexistuje v dostupnosti
   | "RATE_LIMITED"          // 429
@@ -112,6 +122,14 @@ enum IdempotencyStatus { IN_PROGRESS COMPLETED }
 
 Migrace samostatná, název `add_idempotency_and_reschedule_link`.
 
+### 2.4 Autorizovaná změna nad rámec výše
+
+`NotificationLog.recipient` změň na **nullable** (`String?`).
+
+Důvod: `clientEmail` je volitelný, ale notifikační řádky se zapisovat musí — viz §3 krok 15. Bez tohoto je model nekonzistentní se scope v1.
+
+**Žádné jiné změny schématu ve Fázi 3 nedělej.**
+
 ### 2.3 Stavový automat — čistá funkce
 
 ```ts
@@ -155,13 +173,21 @@ VSTUP (Zod): barberId, serviceId, startsAtIso, clientName, clientPhone,
 
 ── MIMO TRANSAKCI ──────────────────────────────────────────
 
-1. Zod parse. consentAcknowledged !== true → 400.
+1. Zod parse → při selhání INVALID_INPUT (400).
+   consentAcknowledged !== true → CONSENT_REQUIRED (400).
 
 2. Tenant z kontextu. status SUSPENDED → TENANT_SUSPENDED (404).
 
 3. Rate limit podle IP (nejlevnější, žádný parsing):
-   10 requestů / IP / minuta → RATE_LIMITED.
-   IP ukládej jen jako hash.
+   10 requestů / IP / minuta → RATE_LIMITED. IP ukládej jen jako hash.
+
+   VE FÁZI 3 postav POUZE interface + in-memory implementaci.
+   Žádný Redis balíček neinstaluj — ve Fázi 3 neexistuje veřejná API routa,
+   kterou by bylo co chránit (route handlery jsou Fáze 4).
+   Volba pro Fázi 4 je už rozhodnutá: @upstash/ratelimit + @upstash/redis,
+   protože komunikují přes HTTP a nemají problém s connection poolingem
+   v serverless prostředí (na rozdíl od ioredis). In-memory implementace
+   NENÍ produkční fallback — na Vercelu nefunguje napříč instancemi.
 
 4. Normalizuj telefon na E.164 (libphonenumber-js, region CZ).
    Neplatný → INVALID_PHONE.
@@ -208,10 +234,23 @@ VSTUP (Zod): barberId, serviceId, startsAtIso, clientName, clientPhone,
 
 14. INSERT AuditLog (actorType CLIENT nebo USER, action "appointment.created")
 
-15. INSERT NotificationLog řádky se status=QUEUED a scheduledFor:
+15. INSERT NotificationLog řádky, VŽDY všechny tři:
       booking_confirmed  → scheduledFor = now
       reminder_24h       → startsAt − 24 h   (jen když je v budoucnosti)
       reminder_2h        → startsAt −  2 h   (jen když je v budoucnosti)
+
+    KLIENT BEZ E-MAILU: řádky vytvoř, ale se status = SKIPPED,
+    recipient = null a errorMessage = "NO_RECIPIENT".
+    NEVYNECHÁVEJ je. Rozdíl je provozní: prázdno nutí podporu hádat,
+    zatímco SKIPPED řádek říká "nešlo odeslat, klient nemá e-mail".
+    Unique constraint (appointmentId, template) tím zůstane funkční
+    pro Fázi 5.
+
+    DŮSLEDEK, který si zapiš do docs/DECISIONS.md: klient bez e-mailu
+    nedostane publicToken, takže si rezervaci NEMŮŽE zrušit ani přesunout
+    online. Ve v1 (bez SMS) je to akceptované — potvrzovací obrazovka
+    ve Fázi 4 to MUSÍ explicitně říct a nabídnout telefon na salon.
+
     NEODESÍLEJ NIC. Odesílání je Fáze 5. Tady se jen zapisuje fronta.
 
 16. Idempotency COMPLETE (status COMPLETED, appointmentId)
@@ -406,6 +445,14 @@ Assert na **oba** výsledky, ne jen na počet řádků v DB. A assert, že prohr
 - **`SLOT_TAKEN` → release → stejný klíč s jiným časem uspěje** (regrese na uváznutí z §4)
 - Klíč po 24 h vyčištěný cronem
 - Stejný klíč u dvou různých tenantů → dvě nezávislé rezervace (klíč je scoped)
+
+### 8.4b `noEmail.test.ts`
+
+- Rezervace bez `clientEmail` **uspěje**
+- Vytvoří se 3 `NotificationLog` řádky se `status = SKIPPED`, `recipient = null`, `errorMessage = "NO_RECIPIENT"`
+- Rezervace **s** e-mailem vytvoří tytéž 3 řádky se `status = QUEUED` a vyplněným `recipient`
+- `consentAcknowledged: false` → `CONSENT_REQUIRED`, **žádná** rezervace v DB
+- Neplatný vstup (chybí `serviceId`) → `INVALID_INPUT`, ne 500
 
 ### 8.5 `cancelReschedule.test.ts`
 

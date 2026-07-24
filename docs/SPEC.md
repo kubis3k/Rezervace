@@ -837,6 +837,8 @@ KROK 4 — POTVRZENÍ
 
 Musí explicitně odpovědět na "co teď?": potvrzení e-mailem hned, připomínka den předem, přesun možný do X hodin před termínem, tlačítko `.ics`, adresa s odkazem na mapu, telefon na salon.
 
+**Klient BEZ e-mailu** (pole je volitelné) nedostane potvrzení ani `publicToken`, takže si rezervaci nemůže online zrušit ani přesunout — ve v1 bez SMS to jinak nejde. Obrazovka to MUSÍ říct na rovinu, ne to zamlčet: rekapitulace termínu velkým textem k opsání, výslovná věta, že potvrzení nepřijde, a telefon na salon jako primární akce pro změny. Zároveň nabídni doplnění e-mailu jedním polem přímo tady — je to poslední moment, kdy klient ještě neodešel.
+
 ### 14.4 Admin kalendář
 
 - Desktop: sloupec = barber, vertikální osa = čas, 15min mřížka, drag & drop pro přesun (s potvrzovacím dialogem a re-validací proti EXCLUDE), resize pro změnu délky.
