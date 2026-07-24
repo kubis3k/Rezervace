@@ -212,6 +212,8 @@ describe("computeSlots", () => {
   });
 
   it("aligns off-grid custom hours to gridOrigin", () => {
+    // On a non-transition day, the opening-offset anchor reproduces the
+    // tenant-local midnight grid, so 09:07 rounds up to 09:15.
     const slots = computeSlots(
       baseParams({
         workIntervals: [iv("2026-04-13 09:07", "2026-04-13 17:00")],

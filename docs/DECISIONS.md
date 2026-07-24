@@ -27,8 +27,10 @@ barber and day. This keeps every granularity aligned to local wall-clock time
 when a DST transition occurs before opening.
 
 The remaining invariant is that a DST transition must not occur inside working
-hours. In development, the resolver asserts and warns when a working interval
-starts before 04:00 local, but it does not fail the request.
+hours. In development, the resolver compares the timezone offset at both ends
+of every working interval and emits an assertion plus a warning when they
+differ, but it does not fail the request. Splitting an interval at the
+transition is intentionally not implemented.
 
 ## 2026-07-24 — Buffer overflow in v1
 

@@ -9,7 +9,14 @@ import {
 } from "@prisma/client";
 import { addMinutes } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { computeSlots } from "./compute";
 import { resolveAvailability } from "./resolve";
@@ -223,6 +230,21 @@ beforeAll(async () => {
         startMinute: 11 * 60,
         endMinute: 14 * 60,
       },
+      // Deliberately inserted in reverse order. Resolution must sort by start.
+      {
+        tenantId,
+        barberId: marekId,
+        weekday: 3,
+        startMinute: 14 * 60,
+        endMinute: 18 * 60,
+      },
+      {
+        tenantId,
+        barberId: marekId,
+        weekday: 3,
+        startMinute: 9 * 60,
+        endMinute: 12 * 60,
+      },
     ],
   });
 
@@ -247,6 +269,14 @@ beforeAll(async () => {
         kind: ExceptionKind.CUSTOM_HOURS,
         startMinute: 16 * 60,
         endMinute: 17 * 60,
+      },
+      {
+        tenantId,
+        barberId: marekId,
+        date: databaseDate("2026-03-29"),
+        kind: ExceptionKind.CUSTOM_HOURS,
+        startMinute: 1 * 60,
+        endMinute: 4 * 60,
       },
     ],
   });
@@ -385,6 +415,64 @@ describe("resolveAvailability", () => {
     ).toContainEqual({ durationMinutes: 40, priceCzk: 500 });
     expect(localStarts(marekSlots).at(-1)).toBe("17:00");
     expect(localStarts(tomasSlots).at(-1)).toBe("17:15");
+  });
+
+  it("sorts working-hours rows independently of insertion order", async () => {
+    const result = await availability("2026-04-22", [marekId]);
+    const starts = localStarts(result.days["2026-04-22"] ?? []);
+
+    expect(starts).toEqual([
+      "09:00",
+      "09:15",
+      "09:30",
+      "09:45",
+      "10:00",
+      "10:15",
+      "10:30",
+      "10:45",
+      "11:00",
+      "14:00",
+      "14:15",
+      "14:30",
+      "14:45",
+      "15:00",
+      "15:15",
+      "15:30",
+      "15:45",
+      "16:00",
+      "16:15",
+      "16:30",
+      "16:45",
+      "17:00",
+    ]);
+  });
+
+  it("warns when a DST transition occurs inside working hours", async () => {
+    const assertSpy = vi
+      .spyOn(console, "assert")
+      .mockImplementation(() => undefined);
+    const warnSpy = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+
+    try {
+      await availability("2026-03-29", [marekId]);
+
+      expect(assertSpy).toHaveBeenCalledWith(
+        false,
+        expect.stringContaining(
+          "a DST transition occurs inside a work interval",
+        ),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "a DST transition occurs inside a work interval",
+        ),
+      );
+    } finally {
+      assertSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   });
 
   it("blocks only active appointment statuses", async () => {

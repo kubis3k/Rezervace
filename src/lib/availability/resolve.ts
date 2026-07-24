@@ -7,7 +7,11 @@ import {
   isValid,
   parseISO,
 } from "date-fns";
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import {
+  formatInTimeZone,
+  fromZonedTime,
+  getTimezoneOffset,
+} from "date-fns-tz";
 import { unstable_cache } from "next/cache";
 
 import { computeSlots } from "./compute";
@@ -27,7 +31,6 @@ const ACTIVE_APPOINTMENT_STATUSES = [
   "PENDING_DEPOSIT",
 ] as const;
 const SQL_DATE_ZONE = "UTC";
-const EARLY_OPENING_MINUTE = 4 * 60;
 
 type EffectiveBarber = {
   barberId: string;
@@ -165,24 +168,31 @@ function exceptionKey(
   return `${barberKey(barberId)}:${dateISO}`;
 }
 
-function warnAboutEarlyOpening(
+function warnAboutDstTransition(
   dateISO: string,
   barberId: string,
-  startMinutes: number[],
+  timezone: string,
+  intervals: Interval[],
 ): void {
-  if (
-    process.env.NODE_ENV === "production" ||
-    !startMinutes.some((minute) => minute < EARLY_OPENING_MINUTE)
-  ) {
+  if (process.env.NODE_ENV === "production") {
     return;
   }
 
-  const message =
-    `Availability grid invariant may be violated for barber ${barberId} ` +
-    `on ${dateISO}: a work interval starts before 04:00 local time.`;
+  intervals.forEach((interval) => {
+    const offsetAtStart = getTimezoneOffset(timezone, interval.start);
+    const offsetAtEnd = getTimezoneOffset(timezone, interval.end);
 
-  console.assert(false, message);
-  console.warn(message);
+    if (offsetAtStart === offsetAtEnd) {
+      return;
+    }
+
+    const message =
+      `Availability grid invariant is violated for barber ${barberId} ` +
+      `on ${dateISO}: a DST transition occurs inside a work interval.`;
+
+    console.assert(false, message);
+    console.warn(message);
+  });
 }
 
 function intervalsFromMinutes(
@@ -197,18 +207,15 @@ function intervalsFromMinutes(
   const validWindows = windows
     .filter(({ startMinute, endMinute }) => endMinute > startMinute)
     .sort((left, right) => left.startMinute - right.startMinute);
+  const intervals = validWindows.map(({ startMinute, endMinute }) => ({
+    start: localMinutesToUtc(dateISO, startMinute, timezone),
+    end: localMinutesToUtc(dateISO, endMinute, timezone),
+  }));
 
-  warnAboutEarlyOpening(
-    dateISO,
-    barberId,
-    validWindows.map(({ startMinute }) => startMinute),
-  );
+  warnAboutDstTransition(dateISO, barberId, timezone, intervals);
 
   return {
-    intervals: validWindows.map(({ startMinute, endMinute }) => ({
-      start: localMinutesToUtc(dateISO, startMinute, timezone),
-      end: localMinutesToUtc(dateISO, endMinute, timezone),
-    })),
+    intervals,
     openLocalMinutes: validWindows[0]?.startMinute ?? null,
   };
 }
