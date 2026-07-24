@@ -9,6 +9,10 @@ import {
 } from "@/server/booking/errors";
 import { findAlternatives } from "@/server/booking/alternatives";
 import {
+  BookingTransactionDeadlockError,
+  withSingleDeadlockRetry,
+} from "@/server/booking/deadlockRetry";
+import {
   onSlotFreed as defaultOnSlotFreed,
   type SlotFreedHook,
 } from "@/server/booking/onSlotFreed";
@@ -24,21 +28,30 @@ export type RescheduleBookingOptions = {
   onSlotFreed?: SlotFreedHook;
 };
 
-function isExclusionViolation(error: unknown): boolean {
+function postgresErrorCode(error: unknown): "23P01" | "40P01" | null {
   if (!error || typeof error !== "object") {
-    return false;
+    return null;
   }
 
-  const candidate = error as { code?: unknown; meta?: unknown; message?: unknown };
-  return (
-    candidate.code === "23P01" ||
-    candidate.code === "40P01" ||
-    JSON.stringify(candidate.meta ?? {}).includes("23P01") ||
-    JSON.stringify(candidate.meta ?? {}).includes("40P01") ||
-    (typeof candidate.message === "string" &&
-      (candidate.message.includes("23P01") ||
-        candidate.message.includes("40P01")))
-  );
+  const candidate = error as {
+    code?: unknown;
+    meta?: unknown;
+    message?: unknown;
+  };
+  const serializedMeta = JSON.stringify(candidate.meta ?? {});
+
+  for (const code of ["23P01", "40P01"] as const) {
+    if (
+      candidate.code === code ||
+      serializedMeta.includes(code) ||
+      (typeof candidate.message === "string" &&
+        candidate.message.includes(code))
+    ) {
+      return code;
+    }
+  }
+
+  return null;
 }
 
 class SlotWriteConflictError extends Error {}
@@ -80,10 +93,7 @@ export async function rescheduleBooking(
 
     if (
       options.now >=
-      subHours(
-        original.startsAt,
-        original.tenant.rescheduleDeadlineHours,
-      )
+      subHours(original.startsAt, original.tenant.rescheduleDeadlineHours)
     ) {
       return failure(
         "CANCEL_DEADLINE_PASSED",
@@ -103,115 +113,133 @@ export async function rescheduleBooking(
   }
 
   try {
-    const created = await withTenantTransaction(async (transaction) => {
-      const [service, barber, assignment] = await Promise.all([
-        transaction.service.findUnique({
-          where: { id: original.serviceId },
-        }),
-        transaction.barber.findUnique({
-          where: { id: newBarberId },
-        }),
-        transaction.serviceBarber.findUnique({
-          where: {
-            serviceId_barberId: {
-              serviceId: original.serviceId,
-              barberId: newBarberId,
-            },
-          },
-        }),
-      ]);
-
-      if (!service?.isActive || !assignment) {
-        throw failure("SERVICE_INACTIVE", "Služba není dostupná.");
-      }
-
-      if (!barber?.isActive) {
-        throw failure("BARBER_INACTIVE", "Barber není dostupný.");
-      }
-
-      await transaction.appointment.update({
-        where: { id: original.id },
-        data: {
-          status: cancelledStatus,
-          cancelledAt: options.now,
-          cancelReason: "RESCHEDULED",
-        },
-      });
-
-      const durationMinutes =
-        assignment.durationMinutes ?? service.durationMinutes;
-      const priceCzk = assignment.priceCzk ?? service.priceCzk;
-      const endsAt = addMinutes(newStartsAt, durationMinutes);
-
-      if (
-        !(await validateRescheduleSlot(transaction, {
-          tenantId,
-          barberId: newBarberId,
-          startsAt: newStartsAt,
-          durationMinutes,
-          bufferMinutes: service.bufferMinutes,
-        }))
-      ) {
-        throw failure("SLOT_INVALID", "Vybraný termín není dostupný.");
-      }
-
-      let replacement;
-
+    const writeReplacement = async () => {
       try {
-        replacement = await transaction.appointment.create({
-          data: {
+        return await withTenantTransaction(async (transaction) => {
+          const [service, barber, assignment] = await Promise.all([
+            transaction.service.findUnique({
+              where: { id: original.serviceId },
+            }),
+            transaction.barber.findUnique({
+              where: { id: newBarberId },
+            }),
+            transaction.serviceBarber.findUnique({
+              where: {
+                serviceId_barberId: {
+                  serviceId: original.serviceId,
+                  barberId: newBarberId,
+                },
+              },
+            }),
+          ]);
+
+          if (!service?.isActive || !assignment) {
+            throw failure("SERVICE_INACTIVE", "Služba není dostupná.");
+          }
+
+          if (!barber?.isActive) {
+            throw failure("BARBER_INACTIVE", "Barber není dostupný.");
+          }
+
+          await transaction.appointment.update({
+            where: { id: original.id },
+            data: {
+              status: cancelledStatus,
+              cancelledAt: options.now,
+              cancelReason: "RESCHEDULED",
+            },
+          });
+
+          const durationMinutes =
+            assignment.durationMinutes ?? service.durationMinutes;
+          const priceCzk = assignment.priceCzk ?? service.priceCzk;
+          const endsAt = addMinutes(newStartsAt, durationMinutes);
+
+          if (
+            !(await validateRescheduleSlot(transaction, {
+              tenantId,
+              barberId: newBarberId,
+              startsAt: newStartsAt,
+              durationMinutes,
+              bufferMinutes: service.bufferMinutes,
+            }))
+          ) {
+            throw failure("SLOT_INVALID", "Vybraný termín není dostupný.");
+          }
+
+          let replacement;
+
+          try {
+            replacement = await transaction.appointment.create({
+              data: {
+                tenantId,
+                barberId: newBarberId,
+                serviceId: original.serviceId,
+                clientId: original.clientId,
+                startsAt: newStartsAt,
+                endsAt,
+                blockedUntil: addMinutes(endsAt, service.bufferMinutes),
+                status: "CONFIRMED",
+                source: original.source,
+                serviceNameSnapshot: service.name,
+                durationMinutes,
+                priceCzk,
+                clientNote: original.clientNote,
+                publicToken: nanoid(32),
+                rescheduledFromId: original.id,
+              },
+            });
+          } catch (error) {
+            const code = postgresErrorCode(error);
+
+            if (code === "23P01") {
+              throw new SlotWriteConflictError();
+            }
+            throw error;
+          }
+
+          await writeAuditLog(transaction, {
             tenantId,
-            barberId: newBarberId,
-            serviceId: original.serviceId,
-            clientId: original.clientId,
-            startsAt: newStartsAt,
-            endsAt,
-            blockedUntil: addMinutes(endsAt, service.bufferMinutes),
-            status: "CONFIRMED",
-            source: original.source,
-            serviceNameSnapshot: service.name,
-            durationMinutes,
-            priceCzk,
-            clientNote: original.clientNote,
-            publicToken: nanoid(32),
-            rescheduledFromId: original.id,
-          },
+            actorType: options.actor === "CLIENT" ? "CLIENT" : "USER",
+            actorId: options.actorId,
+            action: "appointment.rescheduled",
+            entity: "Appointment",
+            entityId: replacement.id,
+            diff: {
+              fromAppointmentId: original.id,
+              toAppointmentId: replacement.id,
+            },
+          });
+
+          const noRecipient = !original.client.email;
+          await transaction.notificationLog.create({
+            data: {
+              tenantId,
+              appointmentId: replacement.id,
+              channel: "EMAIL",
+              template: "booking_rescheduled",
+              recipient: original.client.email,
+              status: noRecipient ? "SKIPPED" : "QUEUED",
+              errorMessage: noRecipient ? "NO_RECIPIENT" : null,
+              scheduledFor: options.now,
+            },
+          });
+
+          return replacement;
         });
       } catch (error) {
-        if (isExclusionViolation(error)) {
-          throw new SlotWriteConflictError();
+        if (postgresErrorCode(error) === "40P01") {
+          throw new BookingTransactionDeadlockError(error);
         }
         throw error;
       }
-
-      await writeAuditLog(transaction, {
-        tenantId,
-        actorType: options.actor === "CLIENT" ? "CLIENT" : "USER",
-        actorId: options.actorId,
-        action: "appointment.rescheduled",
-        entity: "Appointment",
-        entityId: replacement.id,
-        diff: {
-          fromAppointmentId: original.id,
-          toAppointmentId: replacement.id,
-        },
-      });
-
-      const noRecipient = !original.client.email;
-      await transaction.notificationLog.create({
-        data: {
-          tenantId,
-          appointmentId: replacement.id,
-          channel: "EMAIL",
-          template: "booking_rescheduled",
-          recipient: original.client.email,
-          status: noRecipient ? "SKIPPED" : "QUEUED",
-          errorMessage: noRecipient ? "NO_RECIPIENT" : null,
-          scheduledFor: options.now,
-        },
-      });
-
-      return replacement;
+    };
+    const created = await withSingleDeadlockRetry(writeReplacement, {
+      operation: "rescheduleBooking",
+      tenantId,
+      sourceAppointmentId: original.id,
+      barberId: newBarberId,
+      startsAt: newStartsAt.toISOString(),
     });
 
     await (options.onSlotFreed ?? defaultOnSlotFreed)({
@@ -223,7 +251,7 @@ export async function rescheduleBooking(
 
     return {
       ok: true,
-      appointment: appointmentDto(created, Boolean(original.client.email)),
+      appointment: appointmentDto(created),
     };
   } catch (error) {
     if (

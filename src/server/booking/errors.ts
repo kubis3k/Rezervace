@@ -37,7 +37,7 @@ export type AppointmentDto = Pick<
   | "rescheduledFromId"
 > & {
   source: AppointmentSource;
-  publicToken: string | null;
+  publicToken: string;
 };
 
 export type BookingFailure = {
@@ -53,9 +53,7 @@ export type BookingResult =
   | BookingFailure;
 
 export class BookingBusinessError extends Error {
-  constructor(
-    public readonly failure: BookingFailure,
-  ) {
+  constructor(public readonly failure: BookingFailure) {
     super(failure.message);
     this.name = "BookingBusinessError";
   }
@@ -69,10 +67,7 @@ export function failure(
   return { ok: false, code, message, ...extra };
 }
 
-export function appointmentDto(
-  appointment: Appointment,
-  exposePublicToken = true,
-): AppointmentDto {
+export function appointmentDto(appointment: Appointment): AppointmentDto {
   return {
     id: appointment.id,
     barberId: appointment.barberId,
@@ -86,7 +81,7 @@ export function appointmentDto(
     serviceNameSnapshot: appointment.serviceNameSnapshot,
     durationMinutes: appointment.durationMinutes,
     priceCzk: appointment.priceCzk,
-    publicToken: exposePublicToken ? appointment.publicToken : null,
+    publicToken: appointment.publicToken,
     rescheduledFromId: appointment.rescheduledFromId,
   };
 }

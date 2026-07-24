@@ -3,6 +3,10 @@ import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 
 import { computeSlots } from "@/lib/availability/compute";
 import type { Interval } from "@/lib/availability/types";
+import {
+  resolveWorkWindows,
+  type WorkWindow,
+} from "@/lib/availability/workSchedule";
 import type { TenantTransactionClient } from "@/server/db/prisma";
 
 function minuteWallTime(dateISO: string, minute: number): string {
@@ -11,16 +15,19 @@ function minuteWallTime(dateISO: string, minute: number): string {
   return `${dateISO}T${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:00`;
 }
 
-export async function validateRescheduleSlot(
+export async function loadTransactionWorkWindows(
   transaction: TenantTransactionClient,
   params: {
     tenantId: string;
     barberId: string;
     startsAt: Date;
-    durationMinutes: number;
-    bufferMinutes: number;
   },
-): Promise<boolean> {
+): Promise<{
+  timezone: string;
+  slotGranularityMinutes: number;
+  dateISO: string;
+  windows: WorkWindow[];
+}> {
   const tenant = await transaction.tenant.findUniqueOrThrow({
     where: { id: params.tenantId },
     select: {
@@ -55,49 +62,49 @@ export async function validateRescheduleSlot(
   const salonExceptions = exceptions.filter(
     ({ barberId }) => barberId === null,
   );
-  const selectedExceptions =
-    barberExceptions.length > 0 ? barberExceptions : salonExceptions;
-
-  if (selectedExceptions.some(({ kind }) => kind === "CLOSED")) {
-    return false;
-  }
-
   const barberHours = workingHours.filter(
     ({ barberId }) => barberId === params.barberId,
   );
-  const salonHours = workingHours.filter(
-    ({ barberId }) => barberId === null,
-  );
-  const windows =
-    selectedExceptions.length > 0
-      ? selectedExceptions.flatMap(({ kind, startMinute, endMinute }) =>
-          kind === "CUSTOM_HOURS" &&
-          startMinute !== null &&
-          endMinute !== null
-            ? [{ startMinute, endMinute }]
-            : [],
-        )
-      : barberHours.length > 0
-        ? barberHours
-        : salonHours;
-  const sortedWindows = windows
-    .filter(({ startMinute, endMinute }) => endMinute > startMinute)
-    .sort((left, right) => left.startMinute - right.startMinute);
-  const openLocalMinutes = sortedWindows[0]?.startMinute;
+  const salonHours = workingHours.filter(({ barberId }) => barberId === null);
+  return {
+    timezone: tenant.timezone,
+    slotGranularityMinutes: tenant.slotGranularityMinutes,
+    dateISO,
+    windows: resolveWorkWindows({
+      barberExceptions,
+      salonExceptions,
+      barberHours,
+      salonHours,
+    }),
+  };
+}
+
+export async function validateRescheduleSlot(
+  transaction: TenantTransactionClient,
+  params: {
+    tenantId: string;
+    barberId: string;
+    startsAt: Date;
+    durationMinutes: number;
+    bufferMinutes: number;
+  },
+): Promise<boolean> {
+  const schedule = await loadTransactionWorkWindows(transaction, params);
+  const openLocalMinutes = schedule.windows[0]?.startMinute;
 
   if (openLocalMinutes === undefined) {
     return false;
   }
 
-  const workIntervals: Interval[] = sortedWindows.map(
+  const workIntervals: Interval[] = schedule.windows.map(
     ({ startMinute, endMinute }) => ({
       start: fromZonedTime(
-        minuteWallTime(dateISO, startMinute),
-        tenant.timezone,
+        minuteWallTime(schedule.dateISO, startMinute),
+        schedule.timezone,
       ),
       end: fromZonedTime(
-        minuteWallTime(dateISO, endMinute),
-        tenant.timezone,
+        minuteWallTime(schedule.dateISO, endMinute),
+        schedule.timezone,
       ),
     }),
   );
@@ -115,7 +122,7 @@ export async function validateRescheduleSlot(
     busyIntervals: [],
     serviceDurationMinutes: params.durationMinutes,
     serviceBufferMinutes: params.bufferMinutes,
-    granularityMinutes: tenant.slotGranularityMinutes,
+    granularityMinutes: schedule.slotGranularityMinutes,
     earliestStart: params.startsAt,
     latestStart: params.startsAt,
     gridOrigin,

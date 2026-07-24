@@ -60,15 +60,43 @@ check for future code that might bypass this rule.
 All three v1 email notification records are created even when a client omits
 their email address. Such records use `SKIPPED`, a null recipient, and
 `NO_RECIPIENT`, so support can distinguish an intentional skip from a missing
-job. Without email, the client does not receive the appointment public token
-and therefore cannot cancel or reschedule online in v1. The Phase 4
-confirmation screen must state this explicitly and direct changes to the salon
-phone number.
+job. The booking response always contains the public token, including when the
+client has no email. The Phase 4 confirmation screen must therefore offer a
+copyable management link and clearly explain that the client must save it
+because no email copy will arrive.
 
 ## 2026-07-24 — Concurrent exclusion deadlocks
 
 PostgreSQL can report `40P01` when two perfectly simultaneous GiST exclusion
-checks wait on each other, even though one row can ultimately win. A `40P01`
-caught directly around `Appointment.create` is therefore treated as
-`SLOT_TAKEN`, just like `23P01`. Deadlocks from any other statement remain
-unexpected failures; no transaction retry or `SERIALIZABLE` isolation is used.
+checks wait on each other, even though one row can ultimately win. `40P01` is
+not mapped to `SLOT_TAKEN`. The booking write transaction receives exactly one
+retry after a random 20â€“50 ms delay; the already-held idempotency claim is not
+claimed again. A second deadlock is logged with full booking context and
+propagated as a generic server failure. Occurrences are counted because a
+recurring deadlock indicates inconsistent operation ordering. Client
+find/create must precede appointment insert in every booking creation path.
+
+## 2026-07-24 â€” One working-schedule priority function
+
+The availability resolver and the transactional reschedule validator may have
+separate database loaders, but both must call the same pure working-window
+priority function. The mandatory order is barber exception, salon exception,
+barber working hours, salon working hours, then closed. Returned windows are
+explicitly sorted by local start minute. Loader parity is covered against the
+same database state for all five priority outcomes.
+
+## 2026-07-24 â€” Availability invalidation safety window
+
+The 30-second availability cache TTL is an intentional safety net for writes
+outside a request invalidation context. It must not exceed 60 seconds without a
+new review. Any future cron that writes an availability-affecting model must
+explicitly accept up to one TTL of staleness in a code comment; v1 has no such
+cron.
+
+## 2026-07-24 â€” Booking transaction optimization threshold
+
+The three initial notification rows are inserted in one `createMany`. Further
+transaction-query optimization is deferred until booking transaction p95
+exceeds 50 ms or the transaction performs more than 30 data queries. The
+important contention risk is transaction duration while the exclusion
+constraint is held, not the raw query count in isolation.

@@ -1,6 +1,6 @@
 # CANONICAL
 
-Version: 2026-07-24
+Version: 2026-07-24.2
 
 # BUILD FÁZE 3 — BOOKING CORE
 
@@ -64,30 +64,37 @@ tests/
 
 ```ts
 export type BookingErrorCode =
-  | "INVALID_INPUT"         // 400, Zod validace; vracej field-level detail,
-                            //      ale nikdy surové Zod interní zprávy
-  | "CONSENT_REQUIRED"      // 400, consentAcknowledged !== true
-                            //      SAMOSTATNÝ kód, ne součást INVALID_INPUT:
-                            //      souhlas je právní artefakt (SPEC §16) a UI
-                            //      má podbarvit checkbox, ne pole formuláře
-  | "SLOT_TAKEN"            // 409, MUSÍ vracet alternatives
-  | "SLOT_INVALID"          // 409, slot neexistuje v dostupnosti
-  | "RATE_LIMITED"          // 429
-  | "INVALID_PHONE"         // 400
-  | "CLIENT_BLOCKED"        // 403
-  | "SERVICE_INACTIVE"      // 409
-  | "BARBER_INACTIVE"       // 409
-  | "LEAD_TIME_VIOLATION"   // 409
-  | "HORIZON_VIOLATION"     // 409
-  | "TENANT_SUSPENDED"      // 404 (neprozrazuj, že tenant existuje)
-  | "BOOKING_IN_PROGRESS"   // 409, idempotency claim drží jiný request
+  | "INVALID_INPUT" // 400, Zod validace; vracej field-level detail,
+  //      ale nikdy surové Zod interní zprávy
+  | "CONSENT_REQUIRED" // 400, consentAcknowledged !== true
+  //      SAMOSTATNÝ kód, ne součást INVALID_INPUT:
+  //      souhlas je právní artefakt (SPEC §16) a UI
+  //      má podbarvit checkbox, ne pole formuláře
+  | "SLOT_TAKEN" // 409, MUSÍ vracet alternatives
+  | "SLOT_INVALID" // 409, slot neexistuje v dostupnosti
+  | "RATE_LIMITED" // 429
+  | "INVALID_PHONE" // 400
+  | "CLIENT_BLOCKED" // 403
+  | "SERVICE_INACTIVE" // 409
+  | "BARBER_INACTIVE" // 409
+  | "LEAD_TIME_VIOLATION" // 409
+  | "HORIZON_VIOLATION" // 409
+  | "TENANT_SUSPENDED" // 404 (neprozrazuj, že tenant existuje)
+  | "BOOKING_IN_PROGRESS" // 409, idempotency claim drží jiný request
   | "CANCEL_DEADLINE_PASSED"
   | "RESCHEDULE_DISABLED"
+  | "NOT_FOUND" // 404, generické; NEROZLIŠITELNÉ od "existuje,
+  //      ale patří jinému tenantovi"
   | "INVALID_TRANSITION";
 
 export type BookingResult =
   | { ok: true; appointment: AppointmentDto }
-  | { ok: false; code: BookingErrorCode; message: string; alternatives?: DaySlot[] };
+  | {
+      ok: false;
+      code: BookingErrorCode;
+      message: string;
+      alternatives?: DaySlot[];
+    };
 ```
 
 **Nikdy nevracej surovou Prisma/Postgres chybu klientovi.** `23P01` se mapuje na `SLOT_TAKEN`, nic jiného neprosákne.
@@ -114,6 +121,7 @@ enum IdempotencyStatus { IN_PROGRESS COMPLETED }
 ```
 
 `Appointment` doplň o:
+
 ```prisma
   rescheduledFromId String?   // odkaz na původní rezervaci
   rescheduledFrom   Appointment?  @relation("Reschedule", fields: [rescheduledFromId], references: [id])
@@ -139,22 +147,22 @@ export type Actor = "CLIENT" | "STAFF" | "SYSTEM";
 export function canTransition(
   from: AppointmentStatus,
   to: AppointmentStatus,
-  actor: Actor
+  actor: Actor,
 ): boolean;
 ```
 
-Povolené přechody (cokoliv jiného = `INVALID_TRANSITION`):
+Povolené přechody — **8 řádků tabulky = 10 povolených trojic `from/to/actor`** (dva řádky mají po dvou aktérech). Cokoliv jiného = `INVALID_TRANSITION`:
 
-| Z | Do | Kdo |
-|---|---|---|
-| `PENDING_DEPOSIT` | `CONFIRMED` | SYSTEM |
-| `PENDING_DEPOSIT` | `CANCELLED_BY_SALON` | STAFF, SYSTEM |
-| `CONFIRMED` | `ARRIVED` | STAFF |
-| `CONFIRMED` | `NO_SHOW` | STAFF |
-| `CONFIRMED` | `CANCELLED_BY_CLIENT` | CLIENT, STAFF |
-| `CONFIRMED` | `CANCELLED_BY_SALON` | STAFF |
-| `ARRIVED` | `COMPLETED` | STAFF |
-| `ARRIVED` | `NO_SHOW` | STAFF |
+| Z                 | Do                    | Kdo           |
+| ----------------- | --------------------- | ------------- |
+| `PENDING_DEPOSIT` | `CONFIRMED`           | SYSTEM        |
+| `PENDING_DEPOSIT` | `CANCELLED_BY_SALON`  | STAFF, SYSTEM |
+| `CONFIRMED`       | `ARRIVED`             | STAFF         |
+| `CONFIRMED`       | `NO_SHOW`             | STAFF         |
+| `CONFIRMED`       | `CANCELLED_BY_CLIENT` | CLIENT, STAFF |
+| `CONFIRMED`       | `CANCELLED_BY_SALON`  | STAFF         |
+| `ARRIVED`         | `COMPLETED`           | STAFF         |
+| `ARRIVED`         | `NO_SHOW`             | STAFF         |
 
 **Terminální stavy** (`COMPLETED`, `NO_SHOW`, oba `CANCELLED_*`) nemají žádný odchozí přechod. Ani pro STAFF. Když se personál splete, vytvoří novou rezervaci — historie se nepřepisuje.
 
@@ -234,10 +242,15 @@ VSTUP (Zod): barberId, serviceId, startsAtIso, clientName, clientPhone,
 
 14. INSERT AuditLog (actorType CLIENT nebo USER, action "appointment.created")
 
-15. INSERT NotificationLog řádky, VŽDY všechny tři:
+15. INSERT NotificationLog řádky, VŽDY všechny tři, JEDNÍM createMany
+    (ne tři samostatné inserty):
       booking_confirmed  → scheduledFor = now
-      reminder_24h       → startsAt − 24 h   (jen když je v budoucnosti)
-      reminder_2h        → startsAt −  2 h   (jen když je v budoucnosti)
+      reminder_24h       → startsAt − 24 h
+      reminder_2h        → startsAt −  2 h
+
+    PŘIPOMÍNKA V MINULOSTI (rezervace na dnes za hodinu): řádek vytvoř
+    se status = SKIPPED a errorMessage = "SCHEDULE_IN_PAST".
+    Nevynechávej ho — vždy existují tři dohledatelné řádky.
 
     KLIENT BEZ E-MAILU: řádky vytvoř, ale se status = SKIPPED,
     recipient = null a errorMessage = "NO_RECIPIENT".
@@ -246,10 +259,12 @@ VSTUP (Zod): barberId, serviceId, startsAtIso, clientName, clientPhone,
     Unique constraint (appointmentId, template) tím zůstane funkční
     pro Fázi 5.
 
-    DŮSLEDEK, který si zapiš do docs/DECISIONS.md: klient bez e-mailu
-    nedostane publicToken, takže si rezervaci NEMŮŽE zrušit ani přesunout
-    online. Ve v1 (bez SMS) je to akceptované — potvrzovací obrazovka
-    ve Fázi 4 to MUSÍ explicitně říct a nabídnout telefon na salon.
+    PUBLICTOKEN VRACEJ VŽDY, i klientovi bez e-mailu. Ten, kdo rezervaci
+    právě vytvořil, na něj má nárok — klient s e-mailem ho dostane mailem,
+    takže vrácením v response nevzniká žádné nové riziko. Potvrzovací
+    obrazovka ve Fázi 4 pak klientovi bez e-mailu ukáže kopírovatelný
+    odkaz na správu rezervace. Tím se z "bez e-mailu nejde nic" stane
+    "bez e-mailu si odkaz ulož sám".
 
     NEODESÍLEJ NIC. Odesílání je Fáze 5. Tady se jen zapisuje fronta.
 
@@ -272,6 +287,29 @@ Neznámá chyba → rollback, idempotency RELEASE, log, generická 500.
 ### 3.1 Proč READ COMMITTED a ne SERIALIZABLE
 
 EXCLUDE constraint řeší kolizi na úrovni indexu, nikoliv na úrovni izolace transakcí. `SERIALIZABLE` by přidal serializační selhání a nutnost retry logiky, a nic by nezískal. **Nepoužívej ho.** Kdyby ti přišlo, že ho potřebuješ, znamená to, že se nespoléháš na constraint — a to je chyba jinde.
+
+### 3.2 Deadlock (40P01) — jeden ohraničený retry
+
+Dvě dokonale současné kontroly GiST exclusion constraintu mohou skončit deadlockem: každá transakce vloží svůj index entry, pak každá při kontrole narazí na entry té druhé a čeká na ni. Postgres cyklus detekuje a jednu z nich zabije s `40P01`.
+
+**Nemapuj `40P01` na `SLOT_TAKEN`.** Deadlock může vzniknout i z cyklu na `Client` upsertu, a blanket mapování by zamaskovalo skutečné bugy.
+
+**Místo toho jeden ohraničený retry:**
+
+```
+catch 40P01:
+  attempt === 1 → wait jitter(20–50 ms), re-entry v KROKU 10 (transakce)
+                  NE v kroku 6 — idempotency claim už držíš, nezabírej ho znovu
+  attempt === 2 → propaguj jako 500 a zaloguj s plným kontextem
+```
+
+Na retry se stane jedno ze dvou a obojí je správné: slot skutečně padl → dostaneš `23P01` → `SLOT_TAKEN` se správnou zprávou; nebo šlo o cyklus na `Client` řádku → rezervace projde.
+
+**Veď počítadlo/metriku výskytů `40P01`.** Ojedinělý je normální, častý znamená problém v pořadí operací.
+
+**Toto NEPORUŠUJE §9.3.** Zákaz retry logiky míří na retry loop jako _náhradu_ constraintu (typicky se `SERIALIZABLE`). Jeden retry na deadlock je jiná věc a je to standardní praxe.
+
+**Proč je pořadí operací v §3 fixní:** `Client` upsert vždy PŘED `Appointment` insertem, ve všech cestách. Kdyby jedna cesta dělala opačné pořadí, vznikl by mezi nimi cyklus a deadlocky by přestaly být ojedinělé.
 
 ---
 
@@ -334,6 +372,8 @@ Po úspěšném `query()` odvoď zasažený `tenantId` (+ `barberId`, když ho z
 **Když granularitu neznáš** (typicky `updateMany` / `deleteMany` bez `barberId` ve `where`) → invaliduj **celý tenant tag**. Pesimisticky, ale správně. Nikdy nehádej barbera.
 
 **Mimo request kontext** (cron, seed, skripty) `revalidateTag` volat nelze. `flushInvalidations` to musí detekovat, no-opnout a zalogovat na debug úrovni — **nikdy nespadnout**. Cron joby jinak začnou selhávat z důvodu, který v jejich kódu nikdo neuvidí.
+
+**INVARIANT — 30s TTL je záměrná pojistka, ne náhoda.** Jakýkoliv zápis mimo request kontext se sám vyléčí do 30 sekund, protože cache vyprší. To je jediný důvod, proč se smí no-opnout invalidace, a proto **TTL nesmí přesáhnout 60 s** bez revize této úvahy. Ve v1 navíc žádný cron dostupnost nemění (`mark-no-shows` status nemění, jen zakládá upozornění v adminu). Každý budoucí cron, který zapisuje do `Appointment`, `WorkingHours`, `ScheduleException`, `Service`, `ServiceBarber` nebo `Barber`, musí buď běžet v request-like kontextu, nebo v komentáři výslovně akceptovat ≤ TTL zpoždění.
 
 ---
 
@@ -400,7 +440,7 @@ Přesun **nemá vlastní idempotency klíč** — je identifikovaný `publicToke
 
 ### 8.1 `transitions.test.ts` — čisté
 
-- Všech 8 povolených přechodů projde
+- Všech **10 povolených trojic** `from/to/actor` projde (8 řádků tabulky, dva se dvěma aktéry)
 - Všechny terminální stavy odmítnou jakýkoliv odchozí přechod (parametrizovaně, ne 4 ručně psané testy)
 - `CLIENT` neprojde nikde kromě `CONFIRMED → CANCELLED_BY_CLIENT` (parametrizovaně přes celou matici)
 
@@ -414,6 +454,7 @@ Neplatné: `12345`, `abc`, `+999777123456`, prázdný string, `+420777123` → `
 Naivní test s `Promise.all` nad jedním Prisma klientem se může serializovat a **projde i na rozbité implementaci.** Potřebuješ dvě nezávislá spojení. Napiš oba testy:
 
 **Test A — deterministický, dokazuje semantiku constraintu:**
+
 ```
 clientA: BEGIN; SET LOCAL app.tenant_id; INSERT appointment;   (NECOMMITUJ)
 clientB: INSERT stejný slot   → musí BLOKOVAT (gist exclusion čeká)
@@ -423,6 +464,7 @@ clientB: → musí selhat s 23P01
 ```
 
 **Test B — skutečný souběh, 20 iterací:**
+
 ```
 for (i = 0; i < 20; i++) {
   dva NEZÁVISLÍ Prisma klienti (vlastní connection),
@@ -432,6 +474,7 @@ for (i = 0; i < 20; i++) {
   cleanup mezi iteracemi
 }
 ```
+
 Assert na **oba** výsledky, ne jen na počet řádků v DB. A assert, že prohrávající dostal `SLOT_TAKEN`, ne 500 — mapování `23P01` je součást testu.
 
 **Test C — sousedící sloty se neblokují:** paralelně 10:00–10:45 a 10:45–11:30 (buffer 0) → **oba uspějí**. Chytá příliš agresivní constraint nebo `[]` místo `[)`.
@@ -448,11 +491,20 @@ Assert na **oba** výsledky, ne jen na počet řádků v DB. A assert, že prohr
 
 ### 8.4b `noEmail.test.ts`
 
-- Rezervace bez `clientEmail` **uspěje**
+- Rezervace bez `clientEmail` **uspěje** a **vrátí `publicToken`**
+- Zrušení přes tento token funguje (dokazuje, že self-service není ztracená)
 - Vytvoří se 3 `NotificationLog` řádky se `status = SKIPPED`, `recipient = null`, `errorMessage = "NO_RECIPIENT"`
 - Rezervace **s** e-mailem vytvoří tytéž 3 řádky se `status = QUEUED` a vyplněným `recipient`
+- Rezervace na termín za 90 minut → `reminder_2h` má `status = SKIPPED`, `errorMessage = "SCHEDULE_IN_PAST"`, ale řádek existuje
 - `consentAcknowledged: false` → `CONSENT_REQUIRED`, **žádná** rezervace v DB
 - Neplatný vstup (chybí `serviceId`) → `INVALID_INPUT`, ne 500
+
+### 8.4c Shoda dvou loaderů pracovní doby
+
+Pětiúrovňová kaskáda priority MUSÍ být jedna čistá funkce, kterou volají oba loadery (cached mimo transakci i tx-bound). Duplikovaný smí být jen I/O, nikdy logika.
+
+- Pro 5 kombinací výjimek z `docs/PHASE-2.md` R1: tx-bound loader a cached loader vyprodukují **identická** pracovní okna
+- Test musí selhat, kdyby někdo změnil prioritu jen na jednom místě
 
 ### 8.5 `cancelReschedule.test.ts`
 
@@ -484,7 +536,7 @@ Assert na **oba** výsledky, ne jen na počet řádků v DB. A assert, že prohr
 
 1. **Mazání rezervací.** Zrušení je změna statusu. `DELETE` na `Appointment` neexistuje.
 2. **Ruční `revalidateTag`** v akcích a service funkcích. Jen přes queue + extension.
-3. **`SERIALIZABLE`** izolace, retry logika kolem transakce.
+3. **`SERIALIZABLE`** izolace a retry loop jako náhrada constraintu. Výjimka: jeden ohraničený retry na `40P01` podle §3.2 — ten je povinný, ne zakázaný.
 4. **Odesílání notifikací.** Zapisuješ řádky do `NotificationLog`, nic víc. Resend nekonfiguruj.
 5. **Jakákoliv waitlist logika** nad rámec no-op `onSlotFreed`.
 6. **Čtení ceny, délky nebo bufferu z requestu.**

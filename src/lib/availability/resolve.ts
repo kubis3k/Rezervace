@@ -21,6 +21,7 @@ import type {
   Interval,
   ResolveAvailabilityParams,
 } from "./types";
+import { resolveWorkWindows, type WorkWindow } from "./workSchedule";
 import { systemPrisma, withTenantTransaction } from "@/server/db/prisma";
 import { runWithTenantContext } from "@/server/tenancy/context";
 
@@ -124,10 +125,7 @@ function addTenantLocalDays(
 ): Date {
   const localDate = formatInTimeZone(instant, timezone, "yyyy-MM-dd");
   const localTime = formatInTimeZone(instant, timezone, "HH:mm:ss.SSS");
-  const shiftedDate = format(
-    addDays(parseISO(localDate), days),
-    "yyyy-MM-dd",
-  );
+  const shiftedDate = format(addDays(parseISO(localDate), days), "yyyy-MM-dd");
 
   return fromZonedTime(`${shiftedDate}T${localTime}`, timezone);
 }
@@ -148,24 +146,6 @@ function addToMap<T>(map: Map<string, T[]>, key: string, value: T): void {
   } else {
     map.set(key, [value]);
   }
-}
-
-function barberKey(barberId: string | null): string {
-  return barberId ?? "salon";
-}
-
-function scheduleKey(
-  barberId: string | null,
-  weekday: number,
-): string {
-  return `${barberKey(barberId)}:${weekday}`;
-}
-
-function exceptionKey(
-  barberId: string | null,
-  dateISO: string,
-): string {
-  return `${barberKey(barberId)}:${dateISO}`;
 }
 
 function warnAboutDstTransition(
@@ -204,10 +184,7 @@ function intervalsFromMinutes(
   intervals: Interval[];
   openLocalMinutes: number | null;
 } {
-  const validWindows = windows
-    .filter(({ startMinute, endMinute }) => endMinute > startMinute)
-    .sort((left, right) => left.startMinute - right.startMinute);
-  const intervals = validWindows.map(({ startMinute, endMinute }) => ({
+  const intervals = windows.map(({ startMinute, endMinute }) => ({
     start: localMinutesToUtc(dateISO, startMinute, timezone),
     end: localMinutesToUtc(dateISO, endMinute, timezone),
   }));
@@ -216,8 +193,33 @@ function intervalsFromMinutes(
 
   return {
     intervals,
-    openLocalMinutes: validWindows[0]?.startMinute ?? null,
+    openLocalMinutes: windows[0]?.startMinute ?? null,
   };
+}
+
+export function resolveCachedWorkWindows(
+  dateISO: string,
+  weekday: number,
+  barberId: string,
+  workingHours: LoadedAvailabilityData["workingHours"],
+  exceptions: LoadedAvailabilityData["exceptions"],
+): WorkWindow[] {
+  return resolveWorkWindows({
+    barberExceptions: exceptions.filter(
+      (exception) =>
+        exception.barberId === barberId && exception.dateISO === dateISO,
+    ),
+    salonExceptions: exceptions.filter(
+      (exception) =>
+        exception.barberId === null && exception.dateISO === dateISO,
+    ),
+    barberHours: workingHours.filter(
+      (hours) => hours.barberId === barberId && hours.weekday === weekday,
+    ),
+    salonHours: workingHours.filter(
+      (hours) => hours.barberId === null && hours.weekday === weekday,
+    ),
+  });
 }
 
 function resolveWorkIntervals(
@@ -225,57 +227,23 @@ function resolveWorkIntervals(
   weekday: number,
   timezone: string,
   barberId: string,
-  workingHours: Map<
-    string,
-    Array<{ startMinute: number; endMinute: number }>
-  >,
-  exceptions: Map<
-    string,
-    Array<{
-      kind: "CLOSED" | "CUSTOM_HOURS";
-      startMinute: number | null;
-      endMinute: number | null;
-    }>
-  >,
+  workingHours: LoadedAvailabilityData["workingHours"],
+  exceptions: LoadedAvailabilityData["exceptions"],
 ): {
   intervals: Interval[];
   openLocalMinutes: number | null;
 } {
-  const barberExceptions =
-    exceptions.get(exceptionKey(barberId, dateISO)) ?? [];
-  const salonExceptions =
-    exceptions.get(exceptionKey(null, dateISO)) ?? [];
-  const selectedExceptions =
-    barberExceptions.length > 0 ? barberExceptions : salonExceptions;
-
-  if (selectedExceptions.length > 0) {
-    if (selectedExceptions.some(({ kind }) => kind === "CLOSED")) {
-      return { intervals: [], openLocalMinutes: null };
-    }
-
-    return intervalsFromMinutes(
-      dateISO,
-      timezone,
-      barberId,
-      selectedExceptions.flatMap(({ kind, startMinute, endMinute }) =>
-        kind === "CUSTOM_HOURS" &&
-        startMinute !== null &&
-        endMinute !== null
-          ? [{ startMinute, endMinute }]
-          : [],
-      ),
-    );
-  }
-
-  const barberHours =
-    workingHours.get(scheduleKey(barberId, weekday)) ?? [];
-  const salonHours = workingHours.get(scheduleKey(null, weekday)) ?? [];
-
   return intervalsFromMinutes(
     dateISO,
     timezone,
     barberId,
-    barberHours.length > 0 ? barberHours : salonHours,
+    resolveCachedWorkWindows(
+      dateISO,
+      weekday,
+      barberId,
+      workingHours,
+      exceptions,
+    ),
   );
 }
 
@@ -453,10 +421,8 @@ export async function resolveAvailability(
     addDays(parseISO(today), tenant.maxAdvanceDays),
     "yyyy-MM-dd",
   );
-  const effectiveFrom =
-    params.fromDate > today ? params.fromDate : today;
-  const effectiveTo =
-    params.toDate < maximumDate ? params.toDate : maximumDate;
+  const effectiveFrom = params.fromDate > today ? params.fromDate : today;
+  const effectiveTo = params.toDate < maximumDate ? params.toDate : maximumDate;
 
   if (effectiveFrom > effectiveTo) {
     return emptyResult();
@@ -467,10 +433,7 @@ export async function resolveAvailability(
     `${effectiveFrom}T00:00:00`,
     tenant.timezone,
   );
-  const rangeEndDate = format(
-    addDays(parseISO(effectiveTo), 1),
-    "yyyy-MM-dd",
-  );
+  const rangeEndDate = format(addDays(parseISO(effectiveTo), 1), "yyyy-MM-dd");
   const rangeEndUtc = fromZonedTime(
     `${rangeEndDate}T00:00:00`,
     tenant.timezone,
@@ -493,41 +456,8 @@ export async function resolveAvailability(
     return emptyResult();
   }
 
-  const workingHours = new Map<
-    string,
-    Array<{ startMinute: number; endMinute: number }>
-  >();
-  const exceptions = new Map<
-    string,
-    Array<{
-      kind: "CLOSED" | "CUSTOM_HOURS";
-      startMinute: number | null;
-      endMinute: number | null;
-    }>
-  >();
   const busyIntervals = new Map<string, Interval[]>();
 
-  data.workingHours.forEach((hours) => {
-    addToMap(
-      workingHours,
-      scheduleKey(hours.barberId, hours.weekday),
-      {
-        startMinute: hours.startMinute,
-        endMinute: hours.endMinute,
-      },
-    );
-  });
-  data.exceptions.forEach((exception) => {
-    addToMap(
-      exceptions,
-      exceptionKey(exception.barberId, exception.dateISO),
-      {
-        kind: exception.kind,
-        startMinute: exception.startMinute,
-        endMinute: exception.endMinute,
-      },
-    );
-  });
   data.appointments.forEach((appointment) => {
     addToMap(busyIntervals, appointment.barberId, {
       start: new Date(appointment.startsAtMilliseconds),
@@ -554,8 +484,8 @@ export async function resolveAvailability(
         weekday,
         tenant.timezone,
         barber.barberId,
-        workingHours,
-        exceptions,
+        data.workingHours,
+        data.exceptions,
       );
       const { intervals: workIntervals, openLocalMinutes } = workSchedule;
 
@@ -571,8 +501,7 @@ export async function resolveAvailability(
       }
 
       const gridOrigin = new Date(
-        firstWorkInterval.start.getTime() -
-          openLocalMinutes * 60_000,
+        firstWorkInterval.start.getTime() - openLocalMinutes * 60_000,
       );
       const slots = computeSlots({
         workIntervals,
@@ -616,13 +545,12 @@ export async function resolveAvailability(
 
   return {
     days,
-    nearestSlot:
-      allSlots.reduce<DaySlot | null>(
-        (nearest, slot) =>
-          !nearest || slot.startsAt.getTime() < nearest.startsAt.getTime()
-            ? slot
-            : nearest,
-        null,
-      ),
+    nearestSlot: allSlots.reduce<DaySlot | null>(
+      (nearest, slot) =>
+        !nearest || slot.startsAt.getTime() < nearest.startsAt.getTime()
+          ? slot
+          : nearest,
+      null,
+    ),
   };
 }

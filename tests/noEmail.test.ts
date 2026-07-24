@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  BOOKING_NOW,
   bookingAt,
   bookingInput,
   bookingOptions,
@@ -9,6 +10,7 @@ import {
   ownerPrisma,
   type BookingFixture,
 } from "./booking-fixtures";
+import { cancelBooking } from "@/server/booking/cancelBooking";
 import { createBooking } from "@/server/booking/createBooking";
 import { runWithTenantContext } from "@/server/tenancy/context";
 
@@ -39,7 +41,7 @@ describe("booking notifications without email", () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.appointment.publicToken).toBeNull();
+    expect(result.appointment.publicToken).toHaveLength(32);
 
     const logs = await ownerPrisma.notificationLog.findMany({
       where: { appointmentId: result.appointment.id },
@@ -51,6 +53,27 @@ describe("booking notifications without email", () => {
     expect(
       logs.every(({ errorMessage }) => errorMessage === "NO_RECIPIENT"),
     ).toBe(true);
+
+    const cancelled = await runWithTenantContext(
+      { tenantId: fixture.tenantId, tenantSlug: fixture.tenantSlug },
+      () =>
+        cancelBooking(
+          { publicToken: result.appointment.publicToken },
+          {
+            now: BOOKING_NOW,
+            actor: "CLIENT",
+            onSlotFreed: async () => undefined,
+          },
+        ),
+    );
+
+    expect(cancelled).toMatchObject({
+      ok: true,
+      appointment: {
+        id: result.appointment.id,
+        status: "CANCELLED_BY_CLIENT",
+      },
+    });
   });
 
   it("creates three QUEUED rows with an email recipient", async () => {

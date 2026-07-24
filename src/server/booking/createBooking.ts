@@ -20,6 +20,10 @@ import {
   releaseIdempotency,
 } from "@/server/booking/idempotency";
 import { findAlternatives } from "@/server/booking/alternatives";
+import {
+  BookingTransactionDeadlockError,
+  withSingleDeadlockRetry,
+} from "@/server/booking/deadlockRetry";
 import { withTenantTransaction } from "@/server/db/prisma";
 import { InvalidPhoneError, normalizeCzechPhone } from "@/server/phone";
 import type { RateLimiter } from "@/server/rateLimit";
@@ -61,8 +65,9 @@ export type CreateBookingOptions = {
 
 function safeValidationFields(error: z.ZodError): Record<string, string> {
   return Object.fromEntries(
-    [...new Set(error.issues.map((issue) => String(issue.path[0] ?? "form")))]
-      .map((field) => [field, "Neplatná hodnota."]),
+    [
+      ...new Set(error.issues.map((issue) => String(issue.path[0] ?? "form"))),
+    ].map((field) => [field, "Neplatná hodnota."]),
   );
 }
 
@@ -70,9 +75,9 @@ function hashIp(ipAddress: string, salt: string): string {
   return createHash("sha256").update(`${ipAddress}:${salt}`).digest("hex");
 }
 
-function isExclusionViolation(error: unknown): boolean {
+function postgresErrorCode(error: unknown): "23P01" | "40P01" | null {
   if (!error || typeof error !== "object") {
-    return false;
+    return null;
   }
 
   const candidate = error as {
@@ -82,15 +87,18 @@ function isExclusionViolation(error: unknown): boolean {
   };
   const serializedMeta = JSON.stringify(candidate.meta ?? {});
 
-  return (
-    candidate.code === "23P01" ||
-    candidate.code === "40P01" ||
-    serializedMeta.includes("23P01") ||
-    serializedMeta.includes("40P01") ||
-    (typeof candidate.message === "string" &&
-      (candidate.message.includes("23P01") ||
-        candidate.message.includes("40P01")))
-  );
+  for (const code of ["23P01", "40P01"] as const) {
+    if (
+      candidate.code === code ||
+      serializedMeta.includes(code) ||
+      (typeof candidate.message === "string" &&
+        candidate.message.includes(code))
+    ) {
+      return code;
+    }
+  }
+
+  return null;
 }
 
 class SlotWriteConflictError extends Error {
@@ -100,10 +108,7 @@ class SlotWriteConflictError extends Error {
   }
 }
 
-async function releaseAfterClaim(
-  tenantId: string,
-  key: string,
-): Promise<void> {
+async function releaseAfterClaim(tenantId: string, key: string): Promise<void> {
   try {
     await releaseIdempotency(tenantId, key);
   } catch (error) {
@@ -197,22 +202,18 @@ export async function createBooking(
   );
 
   if (claim.result === "IN_PROGRESS") {
-    return failure(
-      "BOOKING_IN_PROGRESS",
-      "Rezervace se právě zpracovává.",
-    );
+    return failure("BOOKING_IN_PROGRESS", "Rezervace se právě zpracovává.");
   }
 
   if (claim.result === "ALREADY_DONE") {
     const appointment = await withTenantTransaction((transaction) =>
       transaction.appointment.findUniqueOrThrow({
         where: { id: claim.appointmentId },
-        include: { client: { select: { email: true } } },
       }),
     );
     return {
       ok: true,
-      appointment: appointmentDto(appointment, Boolean(appointment.client.email)),
+      appointment: appointmentDto(appointment),
     };
   }
 
@@ -253,35 +254,22 @@ export async function createBooking(
     const service = catalog.service;
     const assignment = catalog.assignment;
     const startsAt = new Date(input.startsAtIso);
-    const earliestStart = addMinutes(
-      options.now,
-      tenant.minLeadTimeMinutes,
-    );
+    const earliestStart = addMinutes(options.now, tenant.minLeadTimeMinutes);
     const latestStart = addDays(options.now, tenant.maxAdvanceDays);
 
     if (startsAt < earliestStart) {
       throw new BookingBusinessError(
-        failure(
-          "LEAD_TIME_VIOLATION",
-          "Termín je příliš brzy.",
-        ),
+        failure("LEAD_TIME_VIOLATION", "Termín je příliš brzy."),
       );
     }
 
     if (startsAt > latestStart) {
       throw new BookingBusinessError(
-        failure(
-          "HORIZON_VIOLATION",
-          "Termín je mimo rezervační horizont.",
-        ),
+        failure("HORIZON_VIOLATION", "Termín je mimo rezervační horizont."),
       );
     }
 
-    const localDate = formatInTimeZone(
-      startsAt,
-      tenant.timezone,
-      "yyyy-MM-dd",
-    );
+    const localDate = formatInTimeZone(startsAt, tenant.timezone, "yyyy-MM-dd");
     const availability = await resolveAvailability({
       tenantId,
       serviceId: input.serviceId,
@@ -313,139 +301,148 @@ export async function createBooking(
 
     const durationMinutes =
       assignment.durationMinutes ?? service.durationMinutes;
-    const priceCzk =
-      assignment.priceCzk ?? service.priceCzk;
+    const priceCzk = assignment.priceCzk ?? service.priceCzk;
     const endsAt = addMinutes(startsAt, durationMinutes);
-    const blockedUntil = addMinutes(
-      endsAt,
-      service.bufferMinutes,
-    );
+    const blockedUntil = addMinutes(endsAt, service.bufferMinutes);
 
     await options.beforeWrite?.();
 
-    const appointment = await withTenantTransaction(async (transaction) => {
-      const existingClient = await transaction.client.findUnique({
-        where: {
-          tenantId_phoneE164: {
-            tenantId,
-            phoneE164,
-          },
-        },
-      });
-
-      if (existingClient?.isBlocked) {
-        throw new BookingBusinessError(
-          failure("CLIENT_BLOCKED", "Rezervaci nelze vytvořit."),
-        );
-      }
-
-      const client =
-        existingClient ??
-        (await transaction.client.create({
-          data: {
-            tenantId,
-            phoneE164,
-            name: input.clientName,
-            email: input.clientEmail,
-            note: input.clientNote,
-          },
-        }));
-      let created;
-
+    const writeAppointment = async () => {
       try {
-        created = await transaction.appointment.create({
-          data: {
+        return await withTenantTransaction(async (transaction) => {
+          const client = await transaction.client.upsert({
+            where: {
+              tenantId_phoneE164: {
+                tenantId,
+                phoneE164,
+              },
+            },
+            create: {
+              tenantId,
+              phoneE164,
+              name: input.clientName,
+              email: input.clientEmail,
+              note: input.clientNote,
+            },
+            update: {},
+          });
+
+          if (client.isBlocked) {
+            throw new BookingBusinessError(
+              failure("CLIENT_BLOCKED", "Rezervaci nelze vytvořit."),
+            );
+          }
+
+          let created;
+
+          try {
+            created = await transaction.appointment.create({
+              data: {
+                tenantId,
+                barberId: input.barberId,
+                serviceId: input.serviceId,
+                clientId: client.id,
+                startsAt,
+                endsAt,
+                blockedUntil,
+                status: "CONFIRMED",
+                source: input.source as AppointmentSource,
+                serviceNameSnapshot: service.name,
+                durationMinutes,
+                priceCzk,
+                clientNote: input.clientNote,
+                publicToken: nanoid(32),
+              },
+            });
+          } catch (error) {
+            const code = postgresErrorCode(error);
+
+            if (code === "23P01") {
+              throw new SlotWriteConflictError();
+            }
+            throw error;
+          }
+
+          await writeAuditLog(transaction, {
             tenantId,
-            barberId: input.barberId,
-            serviceId: input.serviceId,
-            clientId: client.id,
-            startsAt,
-            endsAt,
-            blockedUntil,
-            status: "CONFIRMED",
-            source: input.source as AppointmentSource,
-            serviceNameSnapshot: service.name,
-            durationMinutes,
-            priceCzk,
-            clientNote: input.clientNote,
-            publicToken: nanoid(32),
-          },
+            actorType: input.source === "ADMIN" ? "USER" : "CLIENT",
+            actorId: options.actorId,
+            action: "appointment.created",
+            entity: "Appointment",
+            entityId: created.id,
+            ipHash,
+            diff: {
+              consentAcknowledgedAt: options.now.toISOString(),
+              consentTermsVersion: CONSENT_TERMS_VERSION,
+            },
+          });
+
+          const notificationDefinitions = [
+            { template: "booking_confirmed", scheduledFor: options.now },
+            {
+              template: "reminder_24h",
+              scheduledFor: subHours(startsAt, 24),
+            },
+            {
+              template: "reminder_2h",
+              scheduledFor: subHours(startsAt, 2),
+            },
+          ];
+
+          await transaction.notificationLog.createMany({
+            data: notificationDefinitions.map(({ template, scheduledFor }) => {
+              const noRecipient = !input.clientEmail;
+              const scheduledInPast =
+                template !== "booking_confirmed" && scheduledFor <= options.now;
+
+              return {
+                tenantId,
+                appointmentId: created.id,
+                channel: "EMAIL" as const,
+                template,
+                recipient: input.clientEmail ?? null,
+                status:
+                  noRecipient || scheduledInPast
+                    ? ("SKIPPED" as const)
+                    : ("QUEUED" as const),
+                errorMessage: noRecipient
+                  ? "NO_RECIPIENT"
+                  : scheduledInPast
+                    ? "SCHEDULE_IN_PAST"
+                    : null,
+                scheduledFor,
+              };
+            }),
+          });
+
+          await completeIdempotency(
+            transaction,
+            tenantId,
+            input.idempotencyKey,
+            created.id,
+          );
+
+          return created;
         });
       } catch (error) {
-        if (isExclusionViolation(error)) {
-          throw new SlotWriteConflictError();
+        if (postgresErrorCode(error) === "40P01") {
+          throw new BookingTransactionDeadlockError(error);
         }
         throw error;
       }
-
-      await writeAuditLog(transaction, {
-        tenantId,
-        actorType: input.source === "ADMIN" ? "USER" : "CLIENT",
-        actorId: options.actorId,
-        action: "appointment.created",
-        entity: "Appointment",
-        entityId: created.id,
-        ipHash,
-        diff: {
-          consentAcknowledgedAt: options.now.toISOString(),
-          consentTermsVersion: CONSENT_TERMS_VERSION,
-        },
-      });
-
-      const notificationDefinitions = [
-        { template: "booking_confirmed", scheduledFor: options.now },
-        {
-          template: "reminder_24h",
-          scheduledFor: subHours(startsAt, 24),
-        },
-        {
-          template: "reminder_2h",
-          scheduledFor: subHours(startsAt, 2),
-        },
-      ];
-
-      await transaction.notificationLog.createMany({
-        data: notificationDefinitions.map(
-          ({ template, scheduledFor }) => {
-            const noRecipient = !input.clientEmail;
-            const scheduledInPast =
-              template !== "booking_confirmed" &&
-              scheduledFor <= options.now;
-
-            return {
-              tenantId,
-              appointmentId: created.id,
-              channel: "EMAIL" as const,
-              template,
-              recipient: input.clientEmail ?? null,
-              status:
-                noRecipient || scheduledInPast
-                  ? ("SKIPPED" as const)
-                  : ("QUEUED" as const),
-              errorMessage: noRecipient
-                ? "NO_RECIPIENT"
-                : scheduledInPast
-                  ? "SCHEDULE_IN_PAST"
-                  : null,
-              scheduledFor,
-            };
-          },
-        ),
-      });
-
-      await completeIdempotency(
-        transaction,
-        tenantId,
-        input.idempotencyKey,
-        created.id,
-      );
-
-      return created;
+    };
+    const appointment = await withSingleDeadlockRetry(writeAppointment, {
+      operation: "createBooking",
+      tenantId,
+      barberId: input.barberId,
+      serviceId: input.serviceId,
+      startsAt: startsAt.toISOString(),
+      idempotencyKey: input.idempotencyKey,
     });
 
     return {
       ok: true,
-      appointment: appointmentDto(appointment, Boolean(input.clientEmail)),
+      appointment: appointmentDto(appointment),
     };
   } catch (error) {
     await releaseAfterClaim(tenantId, input.idempotencyKey);
