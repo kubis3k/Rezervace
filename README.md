@@ -10,10 +10,13 @@ Multi-tenant booking system for Czech barbershops.
 
 ## Local setup
 
-1. Copy `.env.example` to `.env.local` and fill in the values.
+1. Copy `.env.example` to `.env` and fill in the values.
 2. Install dependencies with `pnpm install`.
-3. Start the development server with `pnpm dev`.
-4. Open `http://localhost:3000`.
+3. Start PostgreSQL with `pnpm db:up`.
+4. Apply migrations with `pnpm db:migrate`.
+5. Load development data with `pnpm db:seed`.
+6. Start the development server with `pnpm dev`.
+7. Open `http://pepa.localhost:3000`.
 
 ## Quality checks
 
@@ -24,5 +27,7 @@ pnpm test
 pnpm build
 ```
 
-Development follows the phased checkpoints in the product specification. Phase 0
-contains infrastructure only; product and data-model work starts in Phase 1.
+Integration tests require the local PostgreSQL container to be running and
+seeded.
+
+Development follows the phased checkpoints in the product specification.

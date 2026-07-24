@@ -11,7 +11,8 @@ permissions:
   contents: read
 
 env:
-  DATABASE_URL: postgresql://ci:ci@localhost:5432/ci?schema=public
+  DATABASE_URL: postgresql://booking_app:booking_app@localhost:55432/barbershop?schema=public
+  MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:55432/barbershop?schema=public
 
 jobs:
   quality:
@@ -33,6 +34,15 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Start PostgreSQL
+        run: pnpm db:up
+
+      - name: Apply database migrations
+        run: pnpm db:migrate
+
+      - name: Seed test data
+        run: pnpm db:seed
 
       - name: Typecheck
         run: pnpm typecheck

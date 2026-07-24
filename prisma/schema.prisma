@@ -3,6 +3,406 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("MIGRATION_DATABASE_URL")
+}
+
+model Tenant {
+  id           String       @id @default(cuid())
+  slug         String       @unique
+  customDomain String?      @unique
+  name         String
+  timezone     String       @default("Europe/Prague")
+  currency     String       @default("CZK")
+  status       TenantStatus @default(TRIAL)
+  plan         String       @default("free")
+
+  logoUrl      String?
+  accentColor  String?
+  heroImageUrl String?
+  address      String?
+  phone        String?
+  email        String?
+  instagramUrl String?
+  mapsUrl      String?
+
+  slotGranularityMinutes  Int     @default(15)
+  minLeadTimeMinutes      Int     @default(60)
+  maxAdvanceDays          Int     @default(60)
+  cancelDeadlineHours     Int     @default(4)
+  rescheduleDeadlineHours Int     @default(4)
+  allowClientCancel       Boolean @default(true)
+  allowClientReschedule   Boolean @default(true)
+  cancellationPolicyText  String?
+
+  waitlistEnabled         Boolean      @default(true)
+  waitlistOfferTtlMinutes Int          @default(30)
+  waitlistMode            WaitlistMode @default(SEQUENTIAL)
+
+  memberships   Membership[]
+  barbers       Barber[]
+  services      Service[]
+  clients       Client[]
+  appointments  Appointment[]
+  workingHours  WorkingHours[]
+  exceptions    ScheduleException[]
+  waitlist      WaitlistEntry[]
+  notifications NotificationLog[]
+  auditLogs     AuditLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum TenantStatus {
+  TRIAL
+  ACTIVE
+  SUSPENDED
+}
+
+enum WaitlistMode {
+  SEQUENTIAL
+  BROADCAST
+}
+
+model User {
+  id            String       @id @default(cuid())
+  email         String       @unique
+  name          String?
+  emailVerified DateTime?
+  image         String?
+  memberships   Membership[]
+  accounts      Account[]
+  sessions      Session[]
+  createdAt     DateTime     @default(now())
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Membership {
+  id       String  @id @default(cuid())
+  tenantId String
+  userId   String
+  role     Role
+  barberId String? @unique
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  barber Barber? @relation(fields: [barberId], references: [id])
+
+  @@unique([tenantId, userId])
+  @@index([userId])
+}
+
+enum Role {
+  OWNER
+  MANAGER
+  BARBER
+}
+
+model Barber {
+  id          String  @id @default(cuid())
+  tenantId    String
+  displayName String
+  slug        String
+  bio         String?
+  photoUrl    String?
+  colorHex    String?
+  isActive    Boolean @default(true)
+  sortOrder   Int     @default(0)
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  services     ServiceBarber[]
+  workingHours WorkingHours[]
+  exceptions   ScheduleException[]
+  appointments Appointment[]
+  waitlist     WaitlistEntry[]
+  membership   Membership?
+
+  @@unique([tenantId, slug])
+  @@index([tenantId, isActive])
+}
+
+model Service {
+  id              String  @id @default(cuid())
+  tenantId        String
+  name            String
+  description     String?
+  durationMinutes Int
+  bufferMinutes   Int     @default(0)
+  priceCzk        Int
+  depositCzk      Int?
+  isActive        Boolean @default(true)
+  sortOrder       Int     @default(0)
+
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  barbers      ServiceBarber[]
+  appointments Appointment[]
+  waitlist     WaitlistEntry[]
+
+  @@index([tenantId, isActive])
+}
+
+model ServiceBarber {
+  id              String @id @default(cuid())
+  tenantId        String
+  serviceId       String
+  barberId        String
+  durationMinutes Int?
+  priceCzk        Int?
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  barber  Barber  @relation(fields: [barberId], references: [id], onDelete: Cascade)
+
+  @@unique([serviceId, barberId])
+  @@index([tenantId])
+}
+
+model WorkingHours {
+  id          String  @id @default(cuid())
+  tenantId    String
+  barberId    String?
+  weekday     Int
+  startMinute Int
+  endMinute   Int
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  barber Barber? @relation(fields: [barberId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, barberId, weekday])
+}
+
+model ScheduleException {
+  id          String        @id @default(cuid())
+  tenantId    String
+  barberId    String?
+  date        DateTime      @db.Date
+  kind        ExceptionKind
+  startMinute Int?
+  endMinute   Int?
+  note        String?
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  barber Barber? @relation(fields: [barberId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, date])
+}
+
+enum ExceptionKind {
+  CLOSED
+  CUSTOM_HOURS
+}
+
+model Client {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  phoneE164          String?
+  name               String
+  email              String?
+  note               String?
+  visitCount         Int       @default(0)
+  noShowCount        Int       @default(0)
+  lastVisitAt        DateTime?
+  isBlocked          Boolean   @default(false)
+  marketingConsentAt DateTime?
+  createdAt          DateTime  @default(now())
+
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+  waitlist     WaitlistEntry[]
+
+  @@unique([tenantId, phoneE164])
+  @@index([tenantId, name])
+}
+
+model Appointment {
+  id        String @id @default(cuid())
+  tenantId  String
+  barberId  String
+  serviceId String
+  clientId  String
+
+  startsAt     DateTime @db.Timestamptz(3)
+  endsAt       DateTime @db.Timestamptz(3)
+  blockedUntil DateTime @db.Timestamptz(3)
+
+  status AppointmentStatus @default(CONFIRMED)
+  source AppointmentSource @default(WEB)
+
+  serviceNameSnapshot String
+  durationMinutes     Int
+  priceCzk            Int
+
+  clientNote   String?
+  internalNote String?
+
+  publicToken String @unique @default(cuid())
+
+  cancelledAt  DateTime?
+  cancelReason String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  barber        Barber            @relation(fields: [barberId], references: [id])
+  service       Service           @relation(fields: [serviceId], references: [id])
+  client        Client            @relation(fields: [clientId], references: [id])
+  notifications NotificationLog[]
+
+  @@index([tenantId, startsAt])
+  @@index([tenantId, barberId, startsAt])
+  @@index([tenantId, status, startsAt])
+}
+
+enum AppointmentStatus {
+  PENDING_DEPOSIT
+  CONFIRMED
+  ARRIVED
+  COMPLETED
+  CANCELLED_BY_CLIENT
+  CANCELLED_BY_SALON
+  NO_SHOW
+}
+
+enum AppointmentSource {
+  WEB
+  ADMIN
+  WAITLIST
+  WALK_IN
+}
+
+model WaitlistEntry {
+  id        String  @id @default(cuid())
+  tenantId  String
+  clientId  String
+  serviceId String
+  barberId  String?
+
+  dateFrom  DateTime  @db.Date
+  dateTo    DateTime  @db.Date
+  partOfDay PartOfDay @default(ANY)
+
+  status              WaitlistStatus @default(ACTIVE)
+  offerToken          String?        @unique
+  offerExpiresAt      DateTime?
+  offeredSlotStartsAt DateTime?      @db.Timestamptz(3)
+  offerCount          Int            @default(0)
+  createdAt           DateTime       @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client  Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  service Service @relation(fields: [serviceId], references: [id])
+  barber  Barber? @relation(fields: [barberId], references: [id])
+
+  @@index([tenantId, status, dateFrom, dateTo])
+}
+
+enum WaitlistStatus {
+  ACTIVE
+  OFFERED
+  CONVERTED
+  EXPIRED
+  CANCELLED
+}
+
+enum PartOfDay {
+  MORNING
+  AFTERNOON
+  EVENING
+  ANY
+}
+
+model NotificationLog {
+  id            String                  @id @default(cuid())
+  tenantId      String
+  appointmentId String?
+  channel       NotificationChannelType
+  template      String
+  recipient     String
+  status        NotificationStatus      @default(QUEUED)
+  providerId    String?
+  errorMessage  String?
+  scheduledFor  DateTime?
+  sentAt        DateTime?
+  createdAt     DateTime                @default(now())
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointment Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+
+  @@unique([appointmentId, template])
+  @@index([tenantId, status, scheduledFor])
+}
+
+enum NotificationChannelType {
+  EMAIL
+  SMS
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model AuditLog {
+  id        String    @id @default(cuid())
+  tenantId  String
+  actorType ActorType
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String
+  diff      Json?
+  ipHash    String?
+  createdAt DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, entity, entityId])
+  @@index([tenantId, createdAt])
+}
+
+enum ActorType {
+  USER
+  CLIENT
+  SYSTEM
 }
