@@ -54,3 +54,21 @@ forbidden in this resolver. The accepted budget is at most ten data `SELECT`
 statements; transaction control and `SET LOCAL` statements are excluded.
 RLS is additionally tested through a direct SQL read as a defense-in-depth
 check for future code that might bypass this rule.
+
+## 2026-07-24 — Booking notifications without email
+
+All three v1 email notification records are created even when a client omits
+their email address. Such records use `SKIPPED`, a null recipient, and
+`NO_RECIPIENT`, so support can distinguish an intentional skip from a missing
+job. Without email, the client does not receive the appointment public token
+and therefore cannot cancel or reschedule online in v1. The Phase 4
+confirmation screen must state this explicitly and direct changes to the salon
+phone number.
+
+## 2026-07-24 — Concurrent exclusion deadlocks
+
+PostgreSQL can report `40P01` when two perfectly simultaneous GiST exclusion
+checks wait on each other, even though one row can ultimately win. A `40P01`
+caught directly around `Appointment.create` is therefore treated as
+`SLOT_TAKEN`, just like `23P01`. Deadlocks from any other statement remain
+unexpected failures; no transaction retry or `SERIALIZABLE` isolation is used.

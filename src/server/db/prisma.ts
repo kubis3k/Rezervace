@@ -4,6 +4,12 @@ import {
   MissingTenantContextError,
   requireTenantContext,
 } from "@/server/tenancy/context";
+import {
+  discardInvalidations,
+  flushInvalidations,
+  runWithInvalidationQueue,
+} from "@/server/cache/invalidation";
+import { prismaCacheExtension } from "@/server/cache/prismaCacheExtension";
 
 const tenantScopedModels = new Set<Prisma.ModelName>([
   "Membership",
@@ -17,6 +23,7 @@ const tenantScopedModels = new Set<Prisma.ModelName>([
   "WaitlistEntry",
   "NotificationLog",
   "AuditLog",
+  "IdempotencyRecord",
 ]);
 
 const readOperations = new Set([
@@ -140,7 +147,9 @@ if (process.env.NODE_ENV !== "production") {
   globalForPrisma.systemPrisma = systemPrisma;
 }
 
-export const tenantPrisma = systemPrisma.$extends(tenantScopeExtension);
+export const tenantPrisma = systemPrisma
+  .$extends(tenantScopeExtension)
+  .$extends(prismaCacheExtension);
 
 export type TenantTransactionClient = Omit<
   typeof tenantPrisma,
@@ -152,12 +161,22 @@ export async function withTenantTransaction<T>(
 ): Promise<T> {
   const { tenantId } = requireTenantContext();
 
-  return tenantPrisma.$transaction(async (transaction) => {
-    await transaction.$executeRaw`
-      SELECT set_config('app.tenant_id', ${tenantId}, true)
-    `;
+  return runWithInvalidationQueue(async () => {
+    try {
+      const result = await tenantPrisma.$transaction(async (transaction) => {
+        await transaction.$executeRaw`
+          SELECT set_config('app.tenant_id', ${tenantId}, true)
+        `;
 
-    return callback(transaction);
+        return callback(transaction);
+      });
+
+      await flushInvalidations();
+      return result;
+    } catch (error) {
+      discardInvalidations();
+      throw error;
+    }
   });
 }
 

@@ -40,16 +40,17 @@ model Tenant {
   waitlistOfferTtlMinutes Int          @default(30)
   waitlistMode            WaitlistMode @default(SEQUENTIAL)
 
-  memberships   Membership[]
-  barbers       Barber[]
-  services      Service[]
-  clients       Client[]
-  appointments  Appointment[]
-  workingHours  WorkingHours[]
-  exceptions    ScheduleException[]
-  waitlist      WaitlistEntry[]
-  notifications NotificationLog[]
-  auditLogs     AuditLog[]
+  memberships        Membership[]
+  barbers            Barber[]
+  services           Service[]
+  clients            Client[]
+  appointments       Appointment[]
+  workingHours       WorkingHours[]
+  exceptions         ScheduleException[]
+  waitlist           WaitlistEntry[]
+  notifications      NotificationLog[]
+  auditLogs          AuditLog[]
+  idempotencyRecords IdempotencyRecord[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -276,20 +277,43 @@ model Appointment {
 
   publicToken String @unique @default(cuid())
 
-  cancelledAt  DateTime?
-  cancelReason String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  cancelledAt       DateTime?
+  cancelReason      String?
+  rescheduledFromId String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  barber        Barber            @relation(fields: [barberId], references: [id])
-  service       Service           @relation(fields: [serviceId], references: [id])
-  client        Client            @relation(fields: [clientId], references: [id])
-  notifications NotificationLog[]
+  tenant          Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  barber          Barber            @relation(fields: [barberId], references: [id])
+  service         Service           @relation(fields: [serviceId], references: [id])
+  client          Client            @relation(fields: [clientId], references: [id])
+  notifications   NotificationLog[]
+  rescheduledFrom Appointment?      @relation("Reschedule", fields: [rescheduledFromId], references: [id])
+  rescheduledTo   Appointment[]     @relation("Reschedule")
 
   @@index([tenantId, startsAt])
   @@index([tenantId, barberId, startsAt])
   @@index([tenantId, status, startsAt])
+}
+
+model IdempotencyRecord {
+  id            String            @id @default(cuid())
+  tenantId      String
+  key           String
+  status        IdempotencyStatus @default(IN_PROGRESS)
+  appointmentId String?
+  createdAt     DateTime          @default(now())
+  expiresAt     DateTime
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@index([expiresAt])
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
 }
 
 enum AppointmentStatus {
@@ -356,7 +380,7 @@ model NotificationLog {
   appointmentId String?
   channel       NotificationChannelType
   template      String
-  recipient     String
+  recipient     String?
   status        NotificationStatus      @default(QUEUED)
   providerId    String?
   errorMessage  String?
