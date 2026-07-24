@@ -16,6 +16,7 @@ export default defineConfig({
         "postgresql://booking_app:booking_app@localhost:55432/barbershop?schema=public",
       MIGRATION_DATABASE_URL:
         "postgresql://postgres:postgres@localhost:55432/barbershop?schema=public",
+      AVAILABILITY_CACHE_DISABLED: "true",
     },
     sequence: {
       concurrent: false,

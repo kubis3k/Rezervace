@@ -118,18 +118,23 @@ const tenantScopeExtension = Prisma.defineExtension({
   },
 });
 
+function createSystemPrisma() {
+  return new PrismaClient({
+    log: [
+      { emit: "event", level: "query" },
+      { emit: "stdout", level: "error" },
+    ],
+  });
+}
+
+type SystemPrismaClient = ReturnType<typeof createSystemPrisma>;
+
 const globalForPrisma = globalThis as unknown as {
-  systemPrisma?: PrismaClient;
+  systemPrisma?: SystemPrismaClient;
 };
 
 export const systemPrisma =
-  globalForPrisma.systemPrisma ??
-  new PrismaClient({
-    log:
-      process.env.NODE_ENV === "development"
-        ? ["warn", "error"]
-        : ["error"],
-  });
+  globalForPrisma.systemPrisma ?? createSystemPrisma();
 
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.systemPrisma = systemPrisma;

@@ -12,6 +12,23 @@ const compat = new FlatCompat({
 const eslintConfig = [
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   {
+    files: [
+      "src/lib/availability/compute.ts",
+      "src/lib/availability/resolve.ts",
+    ],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            'NewExpression[callee.name="Date"][arguments.length=0]',
+          message:
+            "Availability code must receive the current time as an injected value.",
+        },
+      ],
+    },
+  },
+  {
     ignores: [
       "node_modules/**",
       ".next/**",
