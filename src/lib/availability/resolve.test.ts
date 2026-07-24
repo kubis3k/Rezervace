@@ -419,6 +419,24 @@ describe("resolveAvailability", () => {
     );
   });
 
+  it("blocks cross-tenant reads through direct SQL", async () => {
+    const leakedRows = await systemPrisma.$transaction(
+      async (transaction) => {
+        await transaction.$executeRaw`
+          SELECT set_config('app.tenant_id', ${tenantId}, true)
+        `;
+
+        return transaction.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"
+          FROM "Appointment"
+          WHERE "id" = ${isolationAppointmentId}
+        `;
+      },
+    );
+
+    expect(leakedRows).toEqual([]);
+  });
+
   it("stays within query and compute budgets for 14 days and 3 barbers", async () => {
     selectedQueryCount = 0;
     captureQueries = true;
@@ -464,7 +482,7 @@ describe("resolveAvailability", () => {
         `${computeMilliseconds.toFixed(2)} ms compute`,
     );
     expect(Object.keys(result.days)).toHaveLength(14);
-    expect(selectedQueryCount).toBeLessThanOrEqual(5);
+    expect(selectedQueryCount).toBeLessThanOrEqual(10);
     expect(computeMilliseconds).toBeLessThan(50);
   });
 });

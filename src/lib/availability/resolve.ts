@@ -9,7 +9,6 @@ import {
 } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { unstable_cache } from "next/cache";
-import { Prisma } from "@prisma/client";
 
 import { computeSlots } from "./compute";
 import type {
@@ -34,15 +33,6 @@ type EffectiveBarber = {
   barberId: string;
   durationMinutes: number;
   priceCzk: number;
-};
-
-type ServiceAssignmentRow = {
-  barberId: string;
-  serviceDurationMinutes: number;
-  serviceBufferMinutes: number;
-  servicePriceCzk: number;
-  overrideDurationMinutes: number | null;
-  overridePriceCzk: number | null;
 };
 
 type LoadedAvailabilityData = {
@@ -200,20 +190,27 @@ function intervalsFromMinutes(
   timezone: string,
   barberId: string,
   windows: Array<{ startMinute: number; endMinute: number }>,
-): Interval[] {
+): {
+  intervals: Interval[];
+  openLocalMinutes: number | null;
+} {
+  const validWindows = windows
+    .filter(({ startMinute, endMinute }) => endMinute > startMinute)
+    .sort((left, right) => left.startMinute - right.startMinute);
+
   warnAboutEarlyOpening(
     dateISO,
     barberId,
-    windows.map(({ startMinute }) => startMinute),
+    validWindows.map(({ startMinute }) => startMinute),
   );
 
-  return windows
-    .filter(({ startMinute, endMinute }) => endMinute > startMinute)
-    .map(({ startMinute, endMinute }) => ({
+  return {
+    intervals: validWindows.map(({ startMinute, endMinute }) => ({
       start: localMinutesToUtc(dateISO, startMinute, timezone),
       end: localMinutesToUtc(dateISO, endMinute, timezone),
-    }))
-    .sort((left, right) => left.start.getTime() - right.start.getTime());
+    })),
+    openLocalMinutes: validWindows[0]?.startMinute ?? null,
+  };
 }
 
 function resolveWorkIntervals(
@@ -233,7 +230,10 @@ function resolveWorkIntervals(
       endMinute: number | null;
     }>
   >,
-): Interval[] {
+): {
+  intervals: Interval[];
+  openLocalMinutes: number | null;
+} {
   const barberExceptions =
     exceptions.get(exceptionKey(barberId, dateISO)) ?? [];
   const salonExceptions =
@@ -243,7 +243,7 @@ function resolveWorkIntervals(
 
   if (selectedExceptions.length > 0) {
     if (selectedExceptions.some(({ kind }) => kind === "CLOSED")) {
-      return [];
+      return { intervals: [], openLocalMinutes: null };
     }
 
     return intervalsFromMinutes(
@@ -281,54 +281,35 @@ async function loadAvailabilityData(
       withTenantTransaction(async (transaction) => {
         const requestedFilter =
           params.requestedBarberIds.length > 0
-            ? Prisma.sql`
-                AND sb."barberId" IN (${Prisma.join(
-                  params.requestedBarberIds,
-                )})
-              `
-            : Prisma.empty;
-        const assignments = await transaction.$queryRaw<
-          ServiceAssignmentRow[]
-        >`
-          SELECT
-            sb."barberId" AS "barberId",
-            s."durationMinutes" AS "serviceDurationMinutes",
-            s."bufferMinutes" AS "serviceBufferMinutes",
-            s."priceCzk" AS "servicePriceCzk",
-            sb."durationMinutes" AS "overrideDurationMinutes",
-            sb."priceCzk" AS "overridePriceCzk"
-          FROM "Service" s
-          INNER JOIN "ServiceBarber" sb
-            ON sb."serviceId" = s.id
-            AND sb."tenantId" = s."tenantId"
-          INNER JOIN "Barber" b
-            ON b.id = sb."barberId"
-            AND b."tenantId" = s."tenantId"
-          WHERE s.id = ${params.serviceId}
-            AND s."tenantId" = ${params.tenantId}
-            AND s."isActive" = true
-            AND b."isActive" = true
-            ${requestedFilter}
-          ORDER BY b."sortOrder", b.id
-        `;
+            ? { barberId: { in: params.requestedBarberIds } }
+            : {};
+        const service = await transaction.service.findFirst({
+          where: {
+            id: params.serviceId,
+            isActive: true,
+          },
+          include: {
+            barbers: {
+              where: {
+                ...requestedFilter,
+                barber: { isActive: true },
+              },
+              include: {
+                barber: true,
+              },
+            },
+          },
+        });
 
-        if (assignments.length === 0) {
+        if (!service || service.barbers.length === 0) {
           return null;
         }
 
-        const firstAssignment = assignments[0];
-
-        if (!firstAssignment) {
-          return null;
-        }
-
-        const effectiveBarbers = assignments.map((assignment) => ({
+        const effectiveBarbers = service.barbers.map((assignment) => ({
           barberId: assignment.barberId,
           durationMinutes:
-            assignment.overrideDurationMinutes ??
-            assignment.serviceDurationMinutes,
-          priceCzk:
-            assignment.overridePriceCzk ?? assignment.servicePriceCzk,
+            assignment.durationMinutes ?? service.durationMinutes,
+          priceCzk: assignment.priceCzk ?? service.priceCzk,
         }));
         const barberIds = effectiveBarbers.map(({ barberId }) => barberId);
         const fromSqlDate = fromZonedTime(
@@ -384,7 +365,7 @@ async function loadAvailabilityData(
         ]);
 
         return {
-          serviceBufferMinutes: firstAssignment.serviceBufferMinutes,
+          serviceBufferMinutes: service.bufferMinutes,
           barbers: effectiveBarbers,
           workingHours,
           exceptions: exceptions.map((exception) => ({
@@ -559,13 +540,9 @@ export async function resolveAvailability(
 
   dates.forEach((dateISO) => {
     const weekday = Number(format(parseISO(dateISO), "i"));
-    const gridOrigin = fromZonedTime(
-      `${dateISO}T00:00:00`,
-      tenant.timezone,
-    );
 
     data.barbers.forEach((barber) => {
-      const workIntervals = resolveWorkIntervals(
+      const workSchedule = resolveWorkIntervals(
         dateISO,
         weekday,
         tenant.timezone,
@@ -573,8 +550,9 @@ export async function resolveAvailability(
         workingHours,
         exceptions,
       );
+      const { intervals: workIntervals, openLocalMinutes } = workSchedule;
 
-      if (workIntervals.length === 0) {
+      if (workIntervals.length === 0 || openLocalMinutes === null) {
         return;
       }
 
@@ -585,6 +563,10 @@ export async function resolveAvailability(
         return;
       }
 
+      const gridOrigin = new Date(
+        firstWorkInterval.start.getTime() -
+          openLocalMinutes * 60_000,
+      );
       const slots = computeSlots({
         workIntervals,
         busyIntervals: busyIntervals.get(barber.barberId) ?? [],

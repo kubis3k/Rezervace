@@ -12,7 +12,10 @@ export type ComputeSlotsParams = {
   granularityMinutes: number;
   earliestStart: Date;
   latestStart: Date;
-  /** UTC instant corresponding to midnight in the tenant's local day. */
+  /**
+   * Virtual midnight anchored to the UTC offset active when work begins:
+   * firstWorkStart - firstWorkStartLocalMinutes.
+   */
   gridOrigin: Date;
   allowBufferOverflow?: boolean;
 };

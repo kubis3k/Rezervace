@@ -20,10 +20,15 @@ tenant-local wall time and UTC instants must go through this library.
 
 ## 2026-07-24 — Availability grid origin
 
-Every `computeSlots` call receives a required `gridOrigin`: the UTC instant of
-midnight for that specific tenant-local day. The resolver recomputes it per day.
-In development it asserts and warns when working hours begin before 04:00 local,
-where an overnight DST transition may violate UTC grid arithmetic assumptions.
+Every `computeSlots` call receives a required `gridOrigin`. It is a virtual
+tenant-local midnight anchored to the UTC offset active at opening time:
+`workIntervals[0].start - openLocalMinutes`. The resolver recomputes it for each
+barber and day. This keeps every granularity aligned to local wall-clock time
+when a DST transition occurs before opening.
+
+The remaining invariant is that a DST transition must not occur inside working
+hours. In development, the resolver asserts and warns when a working interval
+starts before 04:00 local, but it does not fail the request.
 
 ## 2026-07-24 — Buffer overflow in v1
 
@@ -39,10 +44,11 @@ a cache key; lead-time and horizon filtering run after the cached read. Candidat
 starts are aligned upward to the grid by `computeSlots`, which is equivalent to
 rounding the effective earliest start without returning stale computed slots.
 
-## 2026-07-24 — Single-query service assignment load
+## 2026-07-24 — Prisma queries in the availability resolver
 
-Prisma 6 emitted three SQL statements for the specified nested `include` without
-the preview `relationJoins` feature. To keep the real SQL budget at five SELECTs
-without changing the Prisma schema or enabling a preview feature, the resolver
-uses one parameterized, tenant-filtered Prisma `$queryRaw` join for Service,
-ServiceBarber, and active Barber rows. PostgreSQL RLS remains enforced.
+`resolveAvailability` uses ordinary tenant-scoped Prisma queries and nested
+`include` statements. Raw SQL and the preview `relationJoins` feature are
+forbidden in this resolver. The accepted budget is at most ten data `SELECT`
+statements; transaction control and `SET LOCAL` statements are excluded.
+RLS is additionally tested through a direct SQL read as a defense-in-depth
+check for future code that might bypass this rule.

@@ -222,4 +222,31 @@ describe("computeSlots", () => {
       clockGrid(9 * 60 + 15, 16 * 60 + 15, 15),
     );
   });
+
+  it("anchors a 45-minute grid to the working-hours DST offset", () => {
+    const firstWorkInterval = iv(
+      "2026-03-29 09:00",
+      "2026-03-29 18:00",
+    );
+    const openLocalMinutes = 9 * 60;
+    const gridOrigin = new Date(
+      firstWorkInterval.start.getTime() - openLocalMinutes * 60_000,
+    );
+    const slots = computeSlots(
+      baseParams({
+        workIntervals: [firstWorkInterval],
+        serviceDurationMinutes: 45,
+        serviceBufferMinutes: 0,
+        granularityMinutes: 45,
+        earliestStart: pt("2026-03-29 00:00"),
+        latestStart: pt("2026-03-29 23:59"),
+        gridOrigin,
+      }),
+    );
+
+    expect(localStarts(slots)).toEqual(
+      clockGrid(9 * 60, 17 * 60 + 15, 45),
+    );
+    expect(localStarts(slots)[0]).toBe("09:00");
+  });
 });
