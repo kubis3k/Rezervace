@@ -168,7 +168,8 @@ describe("PostgreSQL row-level security", () => {
         'Appointment',
         'WaitlistEntry',
         'NotificationLog',
-        'AuditLog'
+        'AuditLog',
+        'IdempotencyRecord'
       )
       ORDER BY c.relname
     `;
@@ -189,7 +190,7 @@ describe("PostgreSQL row-level security", () => {
       WHERE r.rolname = 'booking_app'
     `;
 
-    expect(protectedTables).toHaveLength(11);
+    expect(protectedTables).toHaveLength(12);
     expect(protectedTables.every(({ rls, forced }) => rls && forced)).toBe(true);
     expect(roles).toEqual([
       {
