@@ -873,12 +873,12 @@ Kontrola oprávnění **v server layeru**, ne jen skrytím UI. Napiš `requireRo
 - Zod validace na každé hranici. Nikdy nevěř klientovi u ceny, délky, tenantId.
 - Rate limiting: Upstash Redis nebo in-memory s Vercel KV fallbackem. Limity v §8.
 - `publicToken` a `offerToken`: min. 32 bajtů entropie, `crypto.randomUUID()` nebo `nanoid(32)`. Nikdy sekvenční ID v URL.
-- **Hygiena tokenů v URL** (platí trvale). Token je autorizační údaj:
-  - token jen v cestě, nikdy v query parametru
-  - `Referrer-Policy: no-referrer` a `X-Robots-Tag: noindex, nofollow` na `/r/*` a `/w/*`
+- **Hygiena tokenů v URL** (platí trvale, ne jen pro jednu fázi). Token je autorizační údaj a celá URL uniká přes `Referer` při každém outbound requestu, přes error reporting a přes indexaci:
+  - token **jen v cestě**, nikdy v query parametru
+  - `Referrer-Policy: no-referrer` a `X-Robots-Tag: noindex, nofollow` na všech routách s tokenem (`/r/*`, `/w/*`)
   - `rel="noreferrer noopener"` na každém outbound odkazu z těchto stránek
   - analytika a error reporting scrubují token segment; token se nikdy neloguje v plné podobě
-  - žádná externí služba token nedostane
+  - žádná externí služba (QR generátory, zkracovače URL) token nedostane
 - IP jen jako hash (`sha256(ip + salt)`) v audit logu, nikdy plain.
 - Retence: `Appointment` a `Client` 3 roky od poslední návštěvy, pak anonymizace (`name → "Smazaný klient"`, telefon a e-mail null, appointmenty zůstávají pro statistiky).
 - GDPR akce v `/app/klienti/[id]`: **Export** (JSON se vším) a **Výmaz** (anonymizace, ne DELETE — rozbil by historii). Obojí do audit logu.
@@ -969,7 +969,7 @@ Zápis, matching, nabídka, přijetí, expirace, admin obrazovka.
 **Fáze 8 — Onboarding, statistiky, GDPR, polish**
 Onboarding pod 10 min, statistiky, GDPR export/výmaz, Lighthouse, landing.
 
-**Povinné navíc:** RUM — zapni Vercel Speed Insights a ověř p75 LCP z reálného provozu. Region databáze musí odpovídat regionu deploymentu; ověř to a zapiš do `docs/DECISIONS.md`.
+**Povinné navíc:** (1) **RUM** — zapni Vercel Speed Insights a ověř p75 LCP z reálného provozu. Lighthouse je laboratorní měření nad lokálním buildem; reálné LCP závisí na regionu databáze a cold startu tenant loaderu. (2) **Region databáze musí odpovídat regionu deploymentu** — ověř to a zapiš do `docs/DECISIONS.md`. Je to konfigurační rozhodnutí, které se zjišťuje špatně pozdě a projeví se jako plošná latence, kterou nikdo neumí přiřadit k příčině.
 → *Checkpoint: všechna kritéria z §18. **Konec v1 — od tady se dá prodávat.***
 
 ---
