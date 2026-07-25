@@ -131,3 +131,11 @@ write race. Both responses can carry the same three alternatives. The public
 wizard intentionally presents both as the same recoverable slot-conflict flow;
 it must not discard alternatives merely because the competing booking
 committed before the request reached the write transaction.
+
+## 2026-07-25 — Database and deployment region
+
+The production database must run in the same provider region as the application
+deployment. Cross-region database latency is a system-wide tax on every tenant
+lookup, availability load, and booking transaction; it cannot be repaired in
+the client with caching. The region pairing is a deployment checklist item and
+will be verified again with Vercel Speed Insights in Phase 8.

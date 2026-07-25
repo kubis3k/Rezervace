@@ -1,4 +1,5 @@
-import { addDays, format } from "date-fns";
+import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns";
+import { cs } from "date-fns/locale";
 import { formatInTimeZone } from "date-fns-tz";
 
 import { resolveAvailability } from "@/lib/availability/resolve";
@@ -20,8 +21,16 @@ export type PublicBarber = {
   displayName: string;
   bio: string | null;
   photoUrl: string | null;
-  nearestSlot: string | null;
+  nearestAvailableDate: string | null;
+  nearestAvailabilityLabel: string | null;
 };
+
+function availabilityLabel(date: string, today: string): string {
+  const daysAway = differenceInCalendarDays(parseISO(date), parseISO(today));
+  if (daysAway === 0) return "Volno už dnes";
+  if (daysAway === 1) return "Nejbližší volno: zítra";
+  return `Nejbližší volno: ${format(parseISO(date), "EEEE", { locale: cs })}`;
+}
 
 export async function loadPublicCatalog(now: Date) {
   const { tenantId } = requireTenantContext();
@@ -85,21 +94,26 @@ export async function loadPublicCatalog(now: Date) {
   const slots = availability
     ? Object.values(availability.days).flat()
     : [];
-  const barbers: PublicBarber[] = data.barbers.map((barber) => ({
-    id: barber.id,
-    slug: barber.slug,
-    displayName: barber.displayName,
-    bio: barber.bio,
-    photoUrl: barber.photoUrl,
-    nearestSlot:
-      slots
-        .filter(({ barberId }) => barberId === barber.id)
-        .sort(
-          (left, right) =>
-            left.startsAt.getTime() - right.startsAt.getTime(),
-        )[0]
-        ?.startsAt.toISOString() ?? null,
-  }));
+  const barbers: PublicBarber[] = data.barbers.map((barber) => {
+    const nearestSlot = slots
+      .filter(({ barberId }) => barberId === barber.id)
+      .sort((left, right) => left.startsAt.getTime() - right.startsAt.getTime())[0];
+    const nearestAvailableDate = nearestSlot
+      ? formatInTimeZone(nearestSlot.startsAt, data.tenant.timezone, "yyyy-MM-dd")
+      : null;
+
+    return {
+      id: barber.id,
+      slug: barber.slug,
+      displayName: barber.displayName,
+      bio: barber.bio,
+      photoUrl: barber.photoUrl,
+      nearestAvailableDate,
+      nearestAvailabilityLabel: nearestAvailableDate
+        ? availabilityLabel(nearestAvailableDate, today)
+        : null,
+    };
+  });
 
   return {
     tenant: {
@@ -125,4 +139,3 @@ export async function loadPublicCatalog(now: Date) {
     services,
   };
 }
-

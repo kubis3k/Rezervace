@@ -2,8 +2,8 @@
 
 Version: 2026-07-25
 
-Testy:            119/119 (23/23 souborů)
-Playwright:       3/3 běhy stabilní, pokaždé 8/8 scénářů
+Testy:            125/125 (25/25 souborů)
+Playwright:       10/10 scénářů zelených
 Doba rezervace:   7,752 s (limit 30 s, 390×844, včetně network idle)
 Lighthouse:       Perf 97 / A11y 100 (limit 90 / 95)
 Client bundle:    119 kB First Load JS na `/rezervace` v Turbopack buildu;
@@ -22,6 +22,17 @@ LCP / CLS:        1,561 s při Slow 4G / 0 (limit 2,0 s / 0,05)
 3. Serverový QR je vykreslený jako SVG; do klienta se serializuje jen hotové SVG
    a management URL. `qrcode`, `date-fns` ani `date-fns-tz` nejsou v client
    analyzer reportu.
+
+## Dodělávka po přijetí Fáze 4
+
+1. Nová rezervace končí přímo na `/r/[token]?new=1`; dřívější
+   `/rezervace/hotovo` bezpečně ignoruje legacy query a přesměruje do wizardu.
+2. `/r/*` a budoucí `/w/*` posílají `Referrer-Policy: no-referrer` a
+   `X-Robots-Tag: noindex, nofollow`. Outbound odkazy tokenové stránky mají
+   `rel="noreferrer noopener"`.
+3. `src/env.ts` v produkčním Vercel prostředí hard-failne bez obou Upstash
+   credentials; in-memory limiter zůstává jen pro neprodukční běhy.
+4. Karty barberů zobrazují jen denní informaci o dostupnosti, nikdy čas.
 
 ## Nalezené chyby ve specifikaci
 

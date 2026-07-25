@@ -162,6 +162,7 @@ test.describe.serial("veřejný rezervační wizard", () => {
     console.info(`FULL_WIZARD_DURATION_MS=${Math.round(durationMs)}`);
     expect(durationMs).toBeLessThan(30_000);
     expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+    await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\?new=1$/);
     await expect(page.locator(".qr-code svg")).toBeVisible();
   });
 
@@ -208,16 +209,16 @@ test.describe.serial("veřejný rezervační wizard", () => {
     await fillContact(page);
     await finishWizard(page);
 
-    const link = page.getByRole("link", { name: "Spravovat rezervaci" });
-    await expect(link).toHaveAttribute("href", /^\/r\/[A-Za-z0-9_-]+$/);
+    await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\?new=1$/);
+    await expect(page.locator(".management-link code")).toContainText("?new=1");
     await expect(page.locator(".qr-code svg")).toBeVisible();
-    await link.click();
+    await page.goto(page.url().replace("?new=1", ""));
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Zrušit rezervaci" }).click();
     await expect(page.getByRole("heading", { name: "Rezervace je zrušená." })).toBeVisible();
   });
 
-  test("5. SLOT_TAKEN nabídne tři tappable alternativy", async ({ page, request }) => {
+  test("5. konflikt slotu nabídne tři tappable alternativy", async ({ page, request }) => {
     await advanceToContact(page);
     const selectedCatalog = await catalog(request);
     const url = new URL(page.url());
@@ -235,7 +236,15 @@ test.describe.serial("veřejný rezervační wizard", () => {
     await createBooking(request, selectedCatalog, selected);
 
     await fillContact(page);
+    const conflictResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/public/bookings") &&
+        response.request().method() === "POST" &&
+        response.status() === 409,
+    );
     await page.locator("#booking-form button[type=submit]").click();
+    const conflict = (await (await conflictResponse).json()) as { code: string };
+    expect(["SLOT_INVALID", "SLOT_TAKEN"]).toContain(conflict.code);
     const alternatives = page.locator(".alternatives button");
     await expect(alternatives).toHaveCount(3);
     await alternatives.first().click();
@@ -298,5 +307,31 @@ test.describe.serial("veřejný rezervační wizard", () => {
     await fillContact(page);
     await finishWizard(page);
     await scan();
+  });
+
+  test("9. token route has no-referrer and noindex hardening", async ({ page, request }) => {
+    const selectedCatalog = await catalog(request);
+    const booking = await createBooking(
+      request,
+      selectedCatalog,
+      (await slots(request, selectedCatalog)).at(-1)!,
+    );
+    const response = await request.get(`/r/${booking.appointment.publicToken}`);
+    expect(response.headers()["referrer-policy"]).toBe("no-referrer");
+    expect(response.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+
+    await page.goto(`/r/${booking.appointment.publicToken}?new=1`);
+    const outboundLinks = page.locator('a[href^="tel:"], a[href^="http"]');
+    expect(await outboundLinks.count()).toBeGreaterThan(0);
+    for (const link of await outboundLinks.all()) {
+      await expect(link).toHaveAttribute("rel", /noreferrer/);
+    }
+  });
+
+  test("10. karta barbera zobrazuje jen den, nikdy konkrétní čas", async ({ page }) => {
+    await page.goto("/rezervace");
+    const marek = page.locator(".choice-card").filter({ hasText: "Marek" });
+    await expect(marek).toContainText(/Volno|Momentálně/);
+    await expect(marek).not.toContainText(/\b\d{1,2}:\d{2}\b/);
   });
 });

@@ -198,7 +198,11 @@ export function ManageBooking({
                 Zrušení online je možné do {booking.tenant.cancelDeadlineHours}{" "}
                 hodin před termínem.
               </p>
-              <a className="primary-cta" href={`tel:${booking.tenant.phone}`}>
+              <a
+                className="primary-cta"
+                href={`tel:${booking.tenant.phone}`}
+                rel="noreferrer noopener"
+              >
                 Zavolat do salonu
               </a>
             </div>

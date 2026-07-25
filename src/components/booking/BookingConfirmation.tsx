@@ -33,7 +33,7 @@ export async function BookingConfirmation({
   booking: ConfirmationBooking;
   managementUrl: string;
 }) {
-  const managementPath = `/r/${booking.publicToken}`;
+  const managementPath = `/r/${booking.publicToken}?new=1`;
   const qrSvg = await QRCode.toString(managementUrl, {
     type: "svg",
     margin: 1,
@@ -77,7 +77,6 @@ export async function BookingConfirmation({
         >
           Přidat do kalendáře
         </a>
-        <a href={managementPath}>Spravovat rezervaci</a>
       </div>
       <section className="visit-info">
         <h2>Co teď?</h2>
@@ -88,8 +87,16 @@ export async function BookingConfirmation({
         </p>
         {booking.tenant.address ? <address>{booking.tenant.address}</address> : null}
         <div>
-          {booking.tenant.mapsUrl ? <a href={booking.tenant.mapsUrl}>Otevřít mapu</a> : null}
-          {booking.tenant.phone ? <a href={`tel:${booking.tenant.phone}`}>Zavolat do salonu</a> : null}
+          {booking.tenant.mapsUrl ? (
+            <a href={booking.tenant.mapsUrl} rel="noreferrer noopener">
+              Otevřít mapu
+            </a>
+          ) : null}
+          {booking.tenant.phone ? (
+            <a href={`tel:${booking.tenant.phone}`} rel="noreferrer noopener">
+              Zavolat do salonu
+            </a>
+          ) : null}
         </div>
       </section>
     </main>

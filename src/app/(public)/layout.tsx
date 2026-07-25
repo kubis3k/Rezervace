@@ -25,7 +25,11 @@ export default async function PublicLayout({
           ) : null}
           <span>{tenant.name}</span>
         </a>
-        {tenant.phone ? <a href={`tel:${tenant.phone}`}>{tenant.phone}</a> : null}
+        {tenant.phone ? (
+          <a href={`tel:${tenant.phone}`} rel="noreferrer noopener">
+            {tenant.phone}
+          </a>
+        ) : null}
       </header>
       {children}
       <footer className="public-footer">

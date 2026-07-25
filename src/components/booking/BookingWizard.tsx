@@ -8,6 +8,7 @@ import {
   formatDateISO,
   formatTime,
 } from "@/lib/format";
+import { isBookingSlotConflict } from "@/lib/bookingConflict";
 import {
   deriveWizardStep,
   readWizardSelection,
@@ -70,8 +71,7 @@ export function BookingWizard({ catalog }: { catalog: PublicCatalog }) {
         : undefined,
     [catalog.tenant.timezone, days, selection.date, selection.time],
   );
-  const isSlotConflict =
-    failure?.code === "SLOT_TAKEN" || failure?.code === "SLOT_INVALID";
+  const isSlotConflict = isBookingSlotConflict(failure?.code);
 
   const replace = (
     updates: Partial<
@@ -180,7 +180,7 @@ export function BookingWizard({ catalog }: { catalog: PublicCatalog }) {
 
       if (result.ok) {
         router.replace(
-          `/rezervace/hotovo?token=${encodeURIComponent(result.appointment.publicToken)}`,
+          `/r/${encodeURIComponent(result.appointment.publicToken)}?new=1`,
         );
         return;
       }
@@ -210,7 +210,6 @@ export function BookingWizard({ catalog }: { catalog: PublicCatalog }) {
       {step === 1 ? (
         <StepBarber
           barbers={catalog.barbers}
-          timezone={catalog.tenant.timezone}
           onSelect={chooseBarber}
         />
       ) : null}

@@ -1,21 +1,17 @@
-import { formatDate, formatTime } from "@/lib/format";
 import type { BarberOption } from "./types";
 
 export function StepBarber({
   barbers,
-  timezone,
   onSelect,
 }: {
   barbers: BarberOption[];
-  timezone: string;
   onSelect: (barber: BarberOption) => void;
 }) {
   const nearest = [...barbers]
-    .filter((barber) => barber.nearestSlot)
+    .filter((barber) => barber.nearestAvailableDate)
     .sort(
       (left, right) =>
-        new Date(left.nearestSlot!).getTime() -
-        new Date(right.nearestSlot!).getTime(),
+        left.nearestAvailableDate!.localeCompare(right.nearestAvailableDate!),
     )[0];
 
   return (
@@ -57,15 +53,15 @@ export function StepBarber({
             <span>
               <strong>{barber.displayName}</strong>
               <small>
-                {barber.nearestSlot
-                  ? `Nejbližší volno: ${formatDate(barber.nearestSlot, timezone)}, ${formatTime(barber.nearestSlot, timezone)}`
+                {barber.nearestAvailabilityLabel
+                  ? barber.nearestAvailabilityLabel
                   : "Momentálně bez volných termínů"}
               </small>
             </span>
           </button>
         ))}
       </div>
-      {barbers.some((barber) => !barber.nearestSlot) ? (
+      {barbers.some((barber) => !barber.nearestAvailableDate) ? (
         <button
           className="text-action"
           type="button"
@@ -78,4 +74,3 @@ export function StepBarber({
     </div>
   );
 }
-

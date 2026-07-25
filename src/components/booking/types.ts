@@ -24,7 +24,8 @@ export type BarberOption = {
   displayName: string;
   bio: string | null;
   photoUrl: string | null;
-  nearestSlot: string | null;
+  nearestAvailableDate: string | null;
+  nearestAvailabilityLabel: string | null;
 };
 
 export type ServiceOption = {
@@ -50,4 +51,3 @@ export type ApiSlot = {
   priceCzk: number;
   isDifferentBarber?: boolean;
 };
-

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { Bebas_Neue, Inter } from "next/font/google";
+import "@/env";
 import "./globals.css";
 import { safeAccentColor } from "@/lib/theme";
 import { resolveActiveTenant } from "@/server/tenancy/resolve";

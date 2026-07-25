@@ -1,6 +1,7 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
 
+import { env } from "@/env";
 import {
   InMemoryRateLimiter,
   type RateLimiter,
@@ -12,14 +13,14 @@ const limiters = new Map<string, Ratelimit>();
 let warned = false;
 
 function upstashRedis(): Redis | null {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const url = env.UPSTASH_REDIS_REST_URL;
+  const token = env.UPSTASH_REDIS_REST_TOKEN;
 
   if (!url || !token) {
     if (!warned) {
       warned = true;
       console.warn(
-        "UPSTASH_REDIS_REST_URL/TOKEN are missing. Public rate limiting is using an in-memory development fallback that is unsafe across serverless instances.",
+        "UPSTASH_REDIS_REST_URL/TOKEN are missing. Public rate limiting is using an in-memory development fallback.",
       );
     }
     return null;
@@ -62,4 +63,3 @@ export function requestIp(request: Request): string {
     "unknown"
   );
 }
-

@@ -1,6 +1,6 @@
 # CANONICAL
 
-Version: 2026-07-25.2
+Version: 2026-07-25.3
 
 # BUILD FÁZE 4 — VEŘEJNÝ REZERVAČNÍ WIZARD
 
@@ -27,6 +27,8 @@ Ověř proti repozitáři. Cokoliv chybí → **zastav a nahlas**:
 - [ ] Middleware rozpoznává tenanta z hostu (Fáze 1)
 
 **Nové balíčky, které tady instalovat SMÍŠ** (a jen tyto): `@upstash/ratelimit`, `@upstash/redis`, `nanoid` (pokud ještě není), `@playwright/test`, `axe-core` + `@axe-core/playwright`, `lighthouse`, `@next/bundle-analyzer`, `qrcode`. Poslední čtyři jako `devDependencies` s výjimkou `qrcode` (serverová runtime závislost, viz §4). Nic dalšího bez dotazu.
+
+Pozn. k `lighthouse`: pro jednorázové číslo by stačil ruční běh v DevTools, ale metriku chceme opakovatelně napříč fázemi 5–10 jako regresní pojistku, proto CLI. Pokud později budeme chtít vynucené budgety v CI, upgradem je `@lhci/cli` — ne teď.
 
 **Schéma neměň.** Když ti chybí pole, zastav a nahlas.
 
@@ -115,15 +117,19 @@ Pořadí je **barber-first**, ne service-first. Klient barbershopu je loajální
 
 ### 3.1 Krok 1 — KDO
 
-Karty barberů: fotka, jméno, a **„Nejbližší volno: dnes 16:30"**.
+Karty barberů: fotka, jméno, a **denní** informace o nejbližším volnu:
 
-Ten text je server-computed. **Jedním voláním** `resolveAvailability` se všemi `barberIds` a nejkratší uvažovanou službou, pak vezmi první slot každého barbera. **Necykli přes barbery s jedním voláním na každého** — to je N+1 přes celou dostupnost.
+> **„Volno už dnes"** / **„Nejbližší volno: zítra"** / **„Nejbližší volno: pátek"**
 
-První karta shora: **„Je mi to jedno — nejdřív volný termín"**. Předvybere barbera s nejbližším slotem a přeskočí na krok 2.
+**Záměrně BEZ konkrétního času.** Dostupnost je definovaná pro konkrétní službu, ale službu klient vybírá až v kroku 2 — takže jakýkoliv čas na této kartě je počítaný pro nějakou zvolenou konvenci a klient ho může volbou delší služby zrušit.
+
+Denní granularita tuhle třídu problémů ruší: karta má pomoct **vybrat barbera**, na to je „dnes / zítra / pátek" dost. Výpočet dělá **jedno volání** `resolveAvailability` se všemi `barberIds` a nejkratší aktivní službou, pak pro každého barbera vezme první den s alespoň jedním slotem. **Necykli přes barbery s jedním voláním na každého** — to je N+1 přes celou dostupnost.
+
+První karta shora: **„Je mi to jedno — nejdřív volný termín"**. Předvybere barbera s nejbližším volným dnem a přeskočí na krok 2.
 
 Tap na kartu = okamžitý přechod. **Žádné tlačítko Další.**
 
-Barber bez volna v horizontu: karta zůstává, ale místo času má „Momentálně bez volných termínů" a vede na waitlist CTA (jen jako odkaz, waitlist je Fáze 7 — zatím `disabled` se tooltipem „Připravujeme").
+Barber bez volna v horizontu: karta zůstává, ale místo dne má „Momentálně bez volných termínů" a vede na waitlist CTA (jen jako odkaz, waitlist je Fáze 7 — zatím `disabled` se tooltipem „Připravujeme").
 
 ### 3.2 Krok 2 — CO
 
@@ -170,7 +176,11 @@ Fixovaný dole: `barber · služba · cena` + primární CTA.
 1. Bar překrývá obsah → scrollovací kontejner potřebuje `padding-bottom` rovné výšce baru.
 2. iOS home bar sežere tlačítko → `padding-bottom: env(safe-area-inset-bottom)` a `viewport-fit=cover` v meta tagu. **Otestuj na 390×844 s simulovaným safe-area insetem.**
 
-### 3.6 `SLOT_TAKEN` — konverzně nejdůležitější chybový stav
+### 3.6 Slot není k dispozici — konverzně nejdůležitější chybový stav
+
+**Dva kódy, jedno UI.** `SLOT_INVALID` je běžný případ: slot mezitím někdo obsadil a commitnul, nebo je cache stará. `SLOT_TAKEN` je úzký write race, `23P01` z EXCLUDE constraintu.
+
+**Oba kódy zachovej v API**, ale UI je zpracuje identicky. Oba vracejí alternativy.
 
 Klient je rozhodnutý, dostal „obsazeno" a je o krok od odchodu.
 
@@ -181,7 +191,22 @@ Klient je rozhodnutý, dostal „obsazeno" a je o krok od odchodu.
 
 ---
 
-## 4. POTVRZOVACÍ OBRAZOVKA
+## 4. POTVRZOVACÍ OBRAZOVKA = `/r/[token]?new=1`
+
+**Samostatný route `/rezervace/hotovo` neexistuje.** Jeden kanonický route znamená jednu plochu k zabezpečení; token se nikdy nepředává query parametrem.
+
+`?new=1` přepne rámování na „Rezervace potvrzena" místo běžného detailu.
+
+### 4.1 Povinné hardening hlavičky na `/r/*`
+
+```
+Referrer-Policy: no-referrer
+X-Robots-Tag: noindex, nofollow
+```
+
+Plus `rel="noreferrer noopener"` na každém outbound odkazu, analytika a error reporting scrubují token segment a token se nikdy neloguje v plné podobě.
+
+### 4.2 Obsah
 
 Musí odpovědět na „co teď?", jinak roste podíl nedorazivších.
 
@@ -190,12 +215,12 @@ Musí odpovědět na „co teď?", jinak roste podíl nedorazivších.
 - Adresa + odkaz na mapy, telefon na salon jako `tel:` link
 - Tlačítko **Přidat do kalendáře** (`.ics`, §5)
 - Co bude následovat: „Potvrzení přijde e-mailem, den předem připomínka."
-- Do kdy lze přesunout/zrušit + tlačítko na `/r/[token]`
+- Do kdy lze přesunout/zrušit
 
 **Klient BEZ e-mailu — tady se rozhoduje, jestli má vůbec self-service:**
 - Věta na rovinu: „Potvrzení ti nepřijde, e-mail jsi nezadal."
-- **Kopírovatelný odkaz na správu rezervace** (`/r/[token]`) s tlačítkem Kopírovat a QR kódem. Tohle je jediná cesta, jak se ke své rezervaci dostane.
-  - QR generuj **serverově jako SVG** (`qrcode.toString(url, { type: 'svg' })`) — potvrzovací obrazovka je server komponenta a token už zná. Klientský canvas nepoužívej, přidal by JS do bundlu, který je na limitu.
+- **Kopírovatelný odkaz na tuto stránku** s tlačítkem Kopírovat a QR kódem. Tohle je jediná cesta, jak se ke své rezervaci vrátí.
+  - QR generuj **serverově jako SVG** (`qrcode.toString(url, { type: 'svg' })`) — stránka je server komponenta a token už zná. Klientský canvas nepoužívej.
   - **Nikdy** negeneruj QR externí službou. Rezervační token je autorizace; poslat ho třetí straně kvůli obrázku je nepřijatelné.
 - Jedno pole **„Doplnit e-mail"** s tlačítkem — poslední moment, kdy klient ještě neodešel. Doplnění updatuje `Client.email` a překlopí `NotificationLog` řádky ze `SKIPPED`/`NO_RECIPIENT` na `QUEUED`. Odesílání řeší Fáze 5, tady jen měníš stav fronty.
 
@@ -248,7 +273,9 @@ Každý handler: Zod parse → tenant kontext → volání service z Fáze 3 →
 | `GET /api/public/booking/[token]` | ne | 30/min/IP |
 | `POST .../cancel`, `.../reschedule` | ne | 10/min/IP |
 
-**Rate limiting teď doopravdy:** `@upstash/ratelimit` + `@upstash/redis` (HTTP, žádný connection pooling — proto právě tyhle a ne `ioredis`). Chybí-li env proměnné, spadni na in-memory implementaci z Fáze 3 **s hlasitým warningem při startu**. In-memory není produkční fallback, na Vercelu nefunguje napříč instancemi.
+**Rate limiting teď doopravdy:** `@upstash/ratelimit` + `@upstash/redis` (HTTP, žádný connection pooling — proto právě tyhle a ne `ioredis`).
+
+**Env gate je povinný, warning nestačí.** `src/env.ts` se Zod validací je importovaný při bootu: v produkci (`VERCEL_ENV === "production"`) chybějící Upstash proměnné znamenají **hard fail**, ne fallback. In-memory limiter smí existovat výhradně mimo produkci.
 
 Chybové kódy mapuj na HTTP podle `docs/PHASE-3.md` §2.1. **Nikdy neprosákne surová Prisma nebo Postgres chyba.**
 
@@ -277,10 +304,12 @@ Přístupnost konkrétně:
 2. **Zrušení přes `/r/[token]`** → slot se objeví zpátky v `/api/public/availability`.
 3. **Cizí timezone:** kontext s `timezoneId: "America/New_York"` → zobrazené časy odpovídají **Europe/Prague**. Tenhle test odhalí bug z §2.3, který jinak nikdo nenajde.
 4. **Bez e-mailu:** wizard bez e-mailu → potvrzovací obrazovka obsahuje kopírovatelný odkaz → zrušení tímto odkazem funguje.
-5. **`SLOT_TAKEN`:** zaber slot z druhého kontextu mezi krokem 3 a 4 → zobrazí se 3 tappable alternativy → tap na první dokončí rezervaci.
+5. **Slot obsazen mezi krokem 3 a 4:** zaber slot z druhého kontextu → zobrazí se 3 tappable alternativy → tap na první dokončí rezervaci. Test musí projít pro `SLOT_INVALID` i `SLOT_TAKEN`.
 6. **Reload na kroku 3** → stav z URL obnoven (barber, služba, den).
 7. **Přesun** → nový token zobrazen na obrazovce, starý vrací 404.
 8. **`axe` scan na všech 4 krocích + potvrzení** → 0 serious/critical violations.
+9. **Hardening `/r/*`:** response nese `Referrer-Policy: no-referrer` a `X-Robots-Tag: noindex, nofollow`; každý outbound odkaz na stránce má `rel` obsahující `noreferrer`.
+10. **Karta barbera nezobrazuje konkrétní čas** — jen den („dnes" / „zítra" / název dne).
 
 ### Unit / komponentní
 - `formatTime` / `formatDate` / `formatPrice`: stejný UTC vstup + různé zóny prohlížeče → výstup vždy podle zóny tenanta
