@@ -1,8 +1,6 @@
-# CANONICAL
-
-Version: 2026-07-25.1
-
 # ZADÁNÍ PRO CODING AGENTA — Multi-tenant rezervační SaaS pro barbershopy
+
+<!-- CANONICAL · SPEC v2.0 · 2026-07-25 -->
 
 > **Jak s tímto dokumentem pracovat:** Toto je specifikace, ne přání. Postupuj po fázích (§19), po každé fázi zastav a nech si potvrdit checkpoint. Nikdy nepřidávej funkce, které nejsou ve scope (§2). Když je něco ve specifikaci nejednoznačné, **zeptej se místo hádání** — a v otázce nabídni konkrétní varianty.
 >
@@ -314,12 +312,16 @@ model Client {
   name           String
   email          String?
   note           String?             // interní poznámka personálu
-  visitCount     Int     @default(0)
-  noShowCount    Int     @default(0)
-  lastVisitAt    DateTime?
   isBlocked      Boolean @default(false)
   marketingConsentAt DateTime?
   createdAt      DateTime @default(now())
+
+  // POZOR: visitCount / noShowCount / lastVisitAt zde ZÁMĚRNĚ NEJSOU.
+  // Odvozené statistiky klienta se počítají z Appointment přes groupBy
+  // v src/server/clients/stats.ts. Denormalizovaný čítač, který nikdo
+  // nespravuje, driftuje; nepoužívaný čítač je pozvánka, aby do něj
+  // někdo začal zapisovat a vznikly dva zdroje pravdy. Jediný zdroj
+  // pravdy má být strukturální, ne dodržovaný konvencí.
 
   tenant       Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   appointments Appointment[]
@@ -367,6 +369,7 @@ model Appointment {
   @@index([tenantId, startsAt])
   @@index([tenantId, barberId, startsAt])
   @@index([tenantId, status, startsAt])
+  @@index([tenantId, clientId, status])   // odvozené statistiky klienta (groupBy)
 }
 
 enum AppointmentStatus {
@@ -728,7 +731,7 @@ Každý handler: Zod parse → tenant kontext → business logika → typovaná 
 ```
 /                  landing: hero, služby s cenami, tým, otevírací doba, mapa, CTA
 /rezervace         4-krokový wizard (§14.2)
-/r/[token]?new=1  potvrzení + co bude následovat + přidat do kalendáře (.ics)
+/rezervace/hotovo  potvrzení + co bude následovat + přidat do kalendáře (.ics)
 /r/[token]         detail rezervace, zrušit, přesunout
 /w/[offerToken]    nabídka z waitlistu
 /gdpr, /podminky   statické

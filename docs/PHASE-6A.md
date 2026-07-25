@@ -1,6 +1,6 @@
 # BUILD FÁZE 6a — AUTH, OPRÁVNĚNÍ, KALENDÁŘ, DNES
 
-<!-- CANONICAL · PHASE-6a v1.0 · 2026-07-25 -->
+<!-- CANONICAL · PHASE-6a v1.1 · 2026-07-25 -->
 
 > Navazuje na `docs/HANDOFF.md`, `docs/SPEC.md` (§13, §14.4, §15) a fáze 3–5. Když si dokumenty odporují, platí tento pro fázi 6a a **řekni mi to nahlas**.
 >
@@ -193,9 +193,11 @@ Kritický alert musí obsahovat **jméno a telefon klienta jako `tel:` link** a 
 
 ### 5.2 Side panel po kliknutí na rezervaci
 
-Klient (jméno, telefon jako `tel:`), služba, cena, historie klienta (počet návštěv, počet no-show), poznámka klienta, interní poznámka, a akce:
+Klient (jméno, telefon jako `tel:`), služba, cena, **historie klienta**, poznámka klienta, interní poznámka, a akce:
 
-`Přišel` · `Nepřišel` · `Hotovo` · `Zrušit` · `Přesunout`
+**Historie klienta se POČÍTÁ, nečte se z čítačů.** `Client` nemá `visitCount` ani `noShowCount` — počet návštěv, počet no-show a datum poslední návštěvy odvoď přes `groupBy` z `Appointment` v `src/server/clients/stats.ts`, podpořené indexem `[tenantId, clientId, status]`. Nezaváděj denormalizované čítače (HANDOFF §5.4/28c).
+
+`Přišel` · `Hotovo` · `Nepřišel` · `Zrušit` · `Přesunout`
 
 Každá akce jde přes `canTransition(from, to, "STAFF")`. Nepovolený přechod se **nezobrazí**, ne že se zobrazí a selže.
 

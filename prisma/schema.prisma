@@ -240,9 +240,11 @@ model Client {
   name               String
   email              String?
   note               String?
-  visitCount         Int       @default(0)
-  noShowCount        Int       @default(0)
-  lastVisitAt        DateTime?
+  // visitCount / noShowCount / lastVisitAt are DELIBERATELY absent.
+  // Derived stats are computed from Appointment via groupBy in
+  // src/server/clients/stats.ts. An unmaintained denormalized counter drifts,
+  // and an unused one is an invitation for someone to start writing to it —
+  // which is how you end up with two sources of truth. HANDOFF §5.4/28c.
   isBlocked          Boolean   @default(false)
   marketingConsentAt DateTime?
   emailInvalidAt     DateTime?
@@ -297,6 +299,9 @@ model Appointment {
   @@index([tenantId, startsAt])
   @@index([tenantId, barberId, startsAt])
   @@index([tenantId, status, startsAt])
+  // Backs the per-client groupBy in src/server/clients/stats.ts, which replaced
+  // the removed Client counters (HANDOFF §5.4/28c).
+  @@index([tenantId, clientId, status])
 }
 
 model IdempotencyRecord {

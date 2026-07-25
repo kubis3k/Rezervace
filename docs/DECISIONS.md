@@ -1,8 +1,81 @@
 # CANONICAL
 
-Version: 2026-07-25.2
+Version: 2026-07-25.3
 
 # Decisions
+
+## 2026-07-25 — Neon dev branch instead of local Docker
+
+Development and tests run against a Neon branch, not the local Docker Postgres.
+Production will run on Neon too, so the test database is the same engine version,
+the RLS roles are configured the same way (owner role for migrations, non-owner
+without `BYPASSRLS` for the application, per HANDOFF §5.1/5), and a layer that
+breaks independently of the code is removed. `compose.yaml` and the `db:up` /
+`db:down` scripts stay in the repo for offline work but are no longer the
+supported path.
+
+Consequence: `vitest.config.ts` no longer hardcodes localhost connection
+strings. `DATABASE_URL` and `MIGRATION_DATABASE_URL` must come from the
+environment, and the suite fails loudly when they are absent instead of quietly
+connecting to a database that is not the one production uses.
+
+## 2026-07-25 — Reschedule preserves the original commercial snapshot
+
+`rescheduleBooking` carries `priceCzk`, `durationMinutes` and
+`serviceNameSnapshot` over from the original appointment and never re-reads them
+from the catalogue. Earlier guidance said to take the current snapshot; that was
+wrong. Moving an appointment by fifteen minutes the day after a price rise would
+silently raise the price the client had agreed to, and drag & drop in the admin
+calendar goes through this same function, so the repricing would have been an
+invisible side effect of a UI gesture.
+
+A reschedule moves an existing agreement in time; it does not renegotiate it.
+When the salon wants different terms it cancels and creates a new booking, which
+is an explicit act. Regression test in PHASE-3 §8.5: raise a service price
+between booking and reschedule, then assert the replacement row kept the old
+price and duration.
+
+Buffer minutes are still read from the current service, because the buffer is an
+operational setting of the salon rather than part of the client's agreement.
+
+## 2026-07-25 — Staff are exempt from the booking window on reschedule
+
+`rescheduleBooking` skips `LEAD_TIME_VIOLATION` and `HORIZON_VIOLATION` when the
+actor is `STAFF`, extending the `createBooking` exemptions of PHASE-6A §7.3 to
+reschedule. Lead time and horizon are limits on the public web flow, not on the
+salon: "can I come in twenty minutes?" is a legitimate phone call, and a barber
+dragging a block in the calendar hit the same wall.
+
+Availability, the EXCLUDE constraint, `CLIENT_BLOCKED` and idempotency are never
+skipped. Branching on `actor` is safe because it is always supplied server-side —
+the public reschedule route hardcodes `actor: "CLIENT"` and never reads it from
+the request body.
+
+## 2026-07-25 — Eleven allowed status transitions
+
+The state machine has 11 permitted `from/to/actor` triples across 9 table rows.
+`CONFIRMED → COMPLETED` (STAFF) was missing: a barber finishes the cut and wants
+"Hotovo" without having tapped "Přišel" first. Requiring the intermediate step
+means it gets skipped in practice, appointments stay in `CONFIRMED` forever, and
+the no-show suggestion cron then accumulates proposals for clients who did in
+fact turn up.
+
+Terminal states still have no outgoing transition, for any actor.
+
+## 2026-07-25 — No denormalized client counters
+
+`Client.visitCount`, `Client.noShowCount` and `Client.lastVisitAt` are removed.
+Nothing ever wrote to them, so they read like data while being permanently zero —
+the admin calendar side panel would have shown every client as a first-time
+visitor.
+
+Derived stats are computed from `Appointment` with a `groupBy` in
+`src/server/clients/stats.ts`, backed by a new `[tenantId, clientId, status]`
+index. Visits are `COMPLETED` appointments and `lastVisitAt` is the latest such
+start. The columns were dropped rather than backfilled because an unmaintained
+counter drifts and an unused one invites a later phase to start writing to it,
+producing two sources of truth. This project has already paid for that once, with
+the duplicated working-hours priority cascade.
 
 ## 2026-07-25 — Membership self-read RLS policy
 

@@ -102,13 +102,28 @@ export async function rescheduleBooking(
     }
   }
 
+  // Staff take bookings over the phone and by moving blocks in the calendar,
+  // and "can I come in twenty minutes?" is a legitimate call. Lead time and
+  // horizon are limits on the public web flow, not on the salon (PHASE-6A §7.3,
+  // extended to reschedule by explicit approval). Availability, the EXCLUDE
+  // constraint and idempotency are NEVER skipped.
+  //
+  // `actor` is safe to branch on because it is always supplied server-side: the
+  // public route hardcodes "CLIENT" (reschedule/route.ts:46) and never reads it
+  // from the request body.
+  const enforcesBookingWindow = options.actor !== "STAFF";
+
   if (
+    enforcesBookingWindow &&
     newStartsAt < addMinutes(options.now, original.tenant.minLeadTimeMinutes)
   ) {
     return failure("LEAD_TIME_VIOLATION", "Termín je příliš brzy.");
   }
 
-  if (newStartsAt > addDays(options.now, original.tenant.maxAdvanceDays)) {
+  if (
+    enforcesBookingWindow &&
+    newStartsAt > addDays(options.now, original.tenant.maxAdvanceDays)
+  ) {
     return failure("HORIZON_VIOLATION", "Termín je mimo rezervační horizont.");
   }
 
@@ -150,9 +165,16 @@ export async function rescheduleBooking(
             },
           });
 
-          const durationMinutes =
-            assignment.durationMinutes ?? service.durationMinutes;
-          const priceCzk = assignment.priceCzk ?? service.priceCzk;
+          // A reschedule moves an existing agreement in time; it does not
+          // renegotiate it. Price, duration and the service name are carried
+          // over from the original booking, NEVER re-read from the catalogue —
+          // nudging an appointment by 15 minutes the day after a price rise
+          // must not silently raise the price the client agreed to. When the
+          // salon wants different terms they cancel and create a new booking,
+          // which is an explicit act rather than a side effect of drag & drop.
+          // HANDOFF §5.4/28a, test in PHASE-3 §8.5.
+          const durationMinutes = original.durationMinutes;
+          const priceCzk = original.priceCzk;
           const endsAt = addMinutes(newStartsAt, durationMinutes);
 
           if (
@@ -181,7 +203,7 @@ export async function rescheduleBooking(
                 blockedUntil: addMinutes(endsAt, service.bufferMinutes),
                 status: "CONFIRMED",
                 source: original.source,
-                serviceNameSnapshot: service.name,
+                serviceNameSnapshot: original.serviceNameSnapshot,
                 durationMinutes,
                 priceCzk,
                 clientNote: original.clientNote,

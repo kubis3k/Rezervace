@@ -1,8 +1,6 @@
-# CANONICAL
-
-Version: 2026-07-24.2
-
 # BUILD FÁZE 3 — BOOKING CORE
+
+<!-- CANONICAL · PHASE-3 v2.0 · 2026-07-25 -->
 
 > Navazuje na `docs/SPEC.md` (§8, §19) a `docs/PHASE-2.md`. Když si dokumenty odporují, platí tento pro fázi 3 a **řekni mi to nahlas**.
 >
@@ -64,37 +62,32 @@ tests/
 
 ```ts
 export type BookingErrorCode =
-  | "INVALID_INPUT" // 400, Zod validace; vracej field-level detail,
-  //      ale nikdy surové Zod interní zprávy
-  | "CONSENT_REQUIRED" // 400, consentAcknowledged !== true
-  //      SAMOSTATNÝ kód, ne součást INVALID_INPUT:
-  //      souhlas je právní artefakt (SPEC §16) a UI
-  //      má podbarvit checkbox, ne pole formuláře
-  | "SLOT_TAKEN" // 409, MUSÍ vracet alternatives
-  | "SLOT_INVALID" // 409, slot neexistuje v dostupnosti
-  | "RATE_LIMITED" // 429
-  | "INVALID_PHONE" // 400
-  | "CLIENT_BLOCKED" // 403
-  | "SERVICE_INACTIVE" // 409
-  | "BARBER_INACTIVE" // 409
-  | "LEAD_TIME_VIOLATION" // 409
-  | "HORIZON_VIOLATION" // 409
-  | "TENANT_SUSPENDED" // 404 (neprozrazuj, že tenant existuje)
-  | "BOOKING_IN_PROGRESS" // 409, idempotency claim drží jiný request
+  | "INVALID_INPUT"         // 400, Zod validace; vracej field-level detail,
+                            //      ale nikdy surové Zod interní zprávy
+  | "CONSENT_REQUIRED"      // 400, consentAcknowledged !== true
+                            //      SAMOSTATNÝ kód, ne součást INVALID_INPUT:
+                            //      souhlas je právní artefakt (SPEC §16) a UI
+                            //      má podbarvit checkbox, ne pole formuláře
+  | "SLOT_TAKEN"            // 409, MUSÍ vracet alternatives
+  | "SLOT_INVALID"          // 409, slot neexistuje v dostupnosti
+  | "RATE_LIMITED"          // 429
+  | "INVALID_PHONE"         // 400
+  | "CLIENT_BLOCKED"        // 403
+  | "SERVICE_INACTIVE"      // 409
+  | "BARBER_INACTIVE"       // 409
+  | "LEAD_TIME_VIOLATION"   // 409
+  | "HORIZON_VIOLATION"     // 409
+  | "TENANT_SUSPENDED"      // 404 (neprozrazuj, že tenant existuje)
+  | "BOOKING_IN_PROGRESS"   // 409, idempotency claim drží jiný request
   | "CANCEL_DEADLINE_PASSED"
   | "RESCHEDULE_DISABLED"
-  | "NOT_FOUND" // 404, generické; NEROZLIŠITELNÉ od "existuje,
-  //      ale patří jinému tenantovi"
+  | "NOT_FOUND"             // 404, generické; NEROZLIŠITELNÉ od "existuje,
+                            //      ale patří jinému tenantovi"
   | "INVALID_TRANSITION";
 
 export type BookingResult =
   | { ok: true; appointment: AppointmentDto }
-  | {
-      ok: false;
-      code: BookingErrorCode;
-      message: string;
-      alternatives?: DaySlot[];
-    };
+  | { ok: false; code: BookingErrorCode; message: string; alternatives?: DaySlot[] };
 ```
 
 **Nikdy nevracej surovou Prisma/Postgres chybu klientovi.** `23P01` se mapuje na `SLOT_TAKEN`, nic jiného neprosákne.
@@ -121,7 +114,6 @@ enum IdempotencyStatus { IN_PROGRESS COMPLETED }
 ```
 
 `Appointment` doplň o:
-
 ```prisma
   rescheduledFromId String?   // odkaz na původní rezervaci
   rescheduledFrom   Appointment?  @relation("Reschedule", fields: [rescheduledFromId], references: [id])
@@ -147,22 +139,23 @@ export type Actor = "CLIENT" | "STAFF" | "SYSTEM";
 export function canTransition(
   from: AppointmentStatus,
   to: AppointmentStatus,
-  actor: Actor,
+  actor: Actor
 ): boolean;
 ```
 
-Povolené přechody — **8 řádků tabulky = 10 povolených trojic `from/to/actor`** (dva řádky mají po dvou aktérech). Cokoliv jiného = `INVALID_TRANSITION`:
+Povolené přechody — **9 řádků tabulky = 11 povolených trojic `from/to/actor`** (dva řádky mají po dvou aktérech). Cokoliv jiného = `INVALID_TRANSITION`:
 
-| Z                 | Do                    | Kdo           |
-| ----------------- | --------------------- | ------------- |
-| `PENDING_DEPOSIT` | `CONFIRMED`           | SYSTEM        |
-| `PENDING_DEPOSIT` | `CANCELLED_BY_SALON`  | STAFF, SYSTEM |
-| `CONFIRMED`       | `ARRIVED`             | STAFF         |
-| `CONFIRMED`       | `NO_SHOW`             | STAFF         |
-| `CONFIRMED`       | `CANCELLED_BY_CLIENT` | CLIENT, STAFF |
-| `CONFIRMED`       | `CANCELLED_BY_SALON`  | STAFF         |
-| `ARRIVED`         | `COMPLETED`           | STAFF         |
-| `ARRIVED`         | `NO_SHOW`             | STAFF         |
+| Z | Do | Kdo |
+|---|---|---|
+| `PENDING_DEPOSIT` | `CONFIRMED` | SYSTEM |
+| `PENDING_DEPOSIT` | `CANCELLED_BY_SALON` | STAFF, SYSTEM |
+| `CONFIRMED` | `ARRIVED` | STAFF |
+| `CONFIRMED` | `NO_SHOW` | STAFF |
+| `CONFIRMED` | `CANCELLED_BY_CLIENT` | CLIENT, STAFF |
+| `CONFIRMED` | `CANCELLED_BY_SALON` | STAFF |
+| `CONFIRMED` | `COMPLETED` | STAFF |
+| `ARRIVED` | `COMPLETED` | STAFF |
+| `ARRIVED` | `NO_SHOW` | STAFF |
 
 **Terminální stavy** (`COMPLETED`, `NO_SHOW`, oba `CANCELLED_*`) nemají žádný odchozí přechod. Ani pro STAFF. Když se personál splete, vytvoří novou rezervaci — historie se nepřepisuje.
 
@@ -307,7 +300,7 @@ Na retry se stane jedno ze dvou a obojí je správné: slot skutečně padl → 
 
 **Veď počítadlo/metriku výskytů `40P01`.** Ojedinělý je normální, častý znamená problém v pořadí operací.
 
-**Toto NEPORUŠUJE §9.3.** Zákaz retry logiky míří na retry loop jako _náhradu_ constraintu (typicky se `SERIALIZABLE`). Jeden retry na deadlock je jiná věc a je to standardní praxe.
+**Toto NEPORUŠUJE §9.3.** Zákaz retry logiky míří na retry loop jako *náhradu* constraintu (typicky se `SERIALIZABLE`). Jeden retry na deadlock je jiná věc a je to standardní praxe.
 
 **Proč je pořadí operací v §3 fixní:** `Client` upsert vždy PŘED `Appointment` insertem, ve všech cestách. Kdyby jedna cesta dělala opačné pořadí, vznikl by mezi nimi cyklus a deadlocky by přestaly být ojedinělé.
 
@@ -423,9 +416,19 @@ Jedna transakce, **v tomto pořadí**:
       ← MUSÍ být PŘED insertem, jinak si nová rezervace koliduje se starou
         na EXCLUDE constraintu při posunu o méně než délku služby
    b) ověř dostupnost nového slotu (uvnitř transakce)
-   c) INSERT nové rezervace: stejný clientId, nové snapshoty
-      (ceník se mohl změnit — snapshot se bere AKTUÁLNÍ),
-      rescheduledFromId = staré ID
+   c) INSERT nové rezervace: stejný clientId,
+      **ZACHOVEJ priceCzk, durationMinutes a serviceNameSnapshot
+        z PŮVODNÍ rezervace**, rescheduledFromId = staré ID
+
+      POZOR — toto je oprava původního zadání, které říkalo brát
+      AKTUÁLNÍ snapshot. Bylo to špatně: přesun je posun existující
+      dohody v čase, ne její renegociace. Kdyby se snapshot bral znovu,
+      posunutí termínu o 15 minut po včerejším zdražení ceníku tiše
+      zvedne klientovi cenu, na které se dohodl.
+      Zachování délky je navíc konzervativnější vůči rozvrhu — blok se
+      nezkrátí pod jiného barbera s kratším override.
+      Když salon chce jinou cenu, ZRUŠÍ a vytvoří novou rezervaci.
+      To je explicitní akce, ne vedlejší efekt drag&dropu.
    d) AuditLog s oběma ID
    e) NotificationLog: booking_rescheduled
    f) enqueueInvalidation pro OBA barbery (starého i nového)
@@ -440,7 +443,7 @@ Přesun **nemá vlastní idempotency klíč** — je identifikovaný `publicToke
 
 ### 8.1 `transitions.test.ts` — čisté
 
-- Všech **10 povolených trojic** `from/to/actor` projde (8 řádků tabulky, dva se dvěma aktéry)
+- Všech **11 povolených trojic** `from/to/actor` projde (9 řádků tabulky, dva se dvěma aktéry)
 - Všechny terminální stavy odmítnou jakýkoliv odchozí přechod (parametrizovaně, ne 4 ručně psané testy)
 - `CLIENT` neprojde nikde kromě `CONFIRMED → CANCELLED_BY_CLIENT` (parametrizovaně přes celou matici)
 
@@ -454,7 +457,6 @@ Neplatné: `12345`, `abc`, `+999777123456`, prázdný string, `+420777123` → `
 Naivní test s `Promise.all` nad jedním Prisma klientem se může serializovat a **projde i na rozbité implementaci.** Potřebuješ dvě nezávislá spojení. Napiš oba testy:
 
 **Test A — deterministický, dokazuje semantiku constraintu:**
-
 ```
 clientA: BEGIN; SET LOCAL app.tenant_id; INSERT appointment;   (NECOMMITUJ)
 clientB: INSERT stejný slot   → musí BLOKOVAT (gist exclusion čeká)
@@ -464,7 +466,6 @@ clientB: → musí selhat s 23P01
 ```
 
 **Test B — skutečný souběh, 20 iterací:**
-
 ```
 for (i = 0; i < 20; i++) {
   dva NEZÁVISLÍ Prisma klienti (vlastní connection),
@@ -474,7 +475,6 @@ for (i = 0; i < 20; i++) {
   cleanup mezi iteracemi
 }
 ```
-
 Assert na **oba** výsledky, ne jen na počet řádků v DB. A assert, že prohrávající dostal `SLOT_TAKEN`, ne 500 — mapování `23P01` je součást testu.
 
 **Test C — sousedící sloty se neblokují:** paralelně 10:00–10:45 a 10:45–11:30 (buffer 0) → **oba uspějí**. Chytá příliš agresivní constraint nebo `[]` místo `[)`.
@@ -512,6 +512,7 @@ Pětiúrovňová kaskáda priority MUSÍ být jedna čistá funkce, kterou volaj
 - Zrušení po deadlinu → `CANCEL_DEADLINE_PASSED`, actor STAFF ho ale projde
 - Přesun o 15 minut (kratší než délka služby) **uspěje** — dokazuje pořadí UPDATE-před-INSERT
 - Přesun zachová `clientId` a nastaví `rescheduledFromId`
+- **Přesun po změně ceníku zachová původní `priceCzk` a `durationMinutes`** — zdraž službu mezi rezervací a přesunem, nová rezervace musí mít starou cenu
 - Přesun vygeneruje **nový** `publicToken` a starý přestane fungovat
 - Přesun na obsazený slot → `SLOT_TAKEN` a **původní rezervace zůstane aktivní** (rollback)
 - `onSlotFreed` byl zavolán (spy) při zrušení i přesunu

@@ -1,6 +1,6 @@
 # HANDOFF — Multi-tenant rezervační SaaS pro barbershopy
 
-<!-- CANONICAL · HANDOFF v1.1 · 2026-07-25 -->
+<!-- CANONICAL · HANDOFF v1.2 · 2026-07-25 -->
 
 > **Čti tento dokument celý, než napíšeš první řádek kódu.**
 >
@@ -137,6 +137,9 @@ Tohle je nejdůležitější sekce. Každý bod je buď oprava chyby, která se 
 26. **Přesun rotuje `publicToken`.** Starý okamžitě přestává fungovat → viz §5.6/34.
 27. **Peníze jsou `Int` v celých Kč.** Žádný `Float`, žádný `Decimal`, žádné haléře.
 28. **Klient nikdy neposílá cenu, délku ani buffer.** Jen ID a čas. Server přepočítá všechno.
+28a. **Přesun ZACHOVÁVÁ `priceCzk`, `durationMinutes` a `serviceNameSnapshot` z původní rezervace.** Přesun je posun existující dohody v čase, ne renegociace. Původní zadání říkalo brát aktuální snapshot — bylo to špatně: posunutí o 15 minut po zdražení ceníku by klientovi tiše zvedlo cenu, na které se dohodl. Když salon chce jinou cenu, zruší a vytvoří novou rezervaci.
+28b. **Stavový automat má 11 povolených trojic `from/to/actor`** (9 řádků tabulky). Trojice `CONFIRMED → COMPLETED` (STAFF) tam patří: barber dostříhá a chce „Hotovo" bez předchozího „Přišel". Vyžadovat mezikrok znamená, že se bude přeskakovat a rezervace zůstanou navěky v `CONFIRMED`.
+28c. **`Client` nemá `visitCount`, `noShowCount` ani `lastVisitAt`.** Odvozené statistiky se počítají z `Appointment` přes `groupBy` v `src/server/clients/stats.ts`, podpořené indexem `[tenantId, clientId, status]`. Denormalizovaný čítač, který nikdo nespravuje, driftuje — a nepoužívaný čítač je pozvánka, aby do něj někdo začal zapisovat. Dva zdroje pravdy tenhle projekt už jednou bolely (zduplikovaná kaskáda priority pracovní doby, ~100 řádků k refaktoru).
 
 ### 5.5 Cache
 

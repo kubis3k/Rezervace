@@ -18,10 +18,11 @@ export default defineConfig({
     exclude: ["tests/e2e/**", "node_modules/**"],
     fileParallelism: false,
     env: {
-      DATABASE_URL:
-        "postgresql://booking_app:booking_app@localhost:55432/barbershop?schema=public",
-      MIGRATION_DATABASE_URL:
-        "postgresql://postgres:postgres@localhost:55432/barbershop?schema=public",
+      // Deliberately NOT defaulted to a localhost container. The dev database is
+      // a Neon branch (see docs/DECISIONS.md, "Neon dev branch instead of local
+      // Docker"), so these must come from the environment. Hardcoding a
+      // localhost fallback here would silently override .env and point the
+      // suite at a database that is not the one production runs on.
       AVAILABILITY_CACHE_DISABLED: "true",
     },
     sequence: {
