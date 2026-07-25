@@ -244,6 +244,8 @@ model Client {
   lastVisitAt        DateTime?
   isBlocked          Boolean   @default(false)
   marketingConsentAt DateTime?
+  emailInvalidAt     DateTime?
+  emailComplainedAt  DateTime?
   createdAt          DateTime  @default(now())
 
   tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -386,6 +388,9 @@ model NotificationLog {
   errorMessage  String?
   scheduledFor  DateTime?
   sentAt        DateTime?
+  attemptCount  Int                     @default(0)
+  nextAttemptAt DateTime?
+  claimedAt     DateTime?
   createdAt     DateTime                @default(now())
 
   tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -393,6 +398,7 @@ model NotificationLog {
 
   @@unique([appointmentId, template])
   @@index([tenantId, status, scheduledFor])
+  @@index([status, nextAttemptAt])
 }
 
 enum NotificationChannelType {
@@ -402,7 +408,11 @@ enum NotificationChannelType {
 
 enum NotificationStatus {
   QUEUED
+  SENDING
   SENT
+  DELIVERED
+  BOUNCED
+  COMPLAINED
   FAILED
   SKIPPED
 }

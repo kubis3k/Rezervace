@@ -139,3 +139,32 @@ deployment. Cross-region database latency is a system-wide tax on every tenant
 lookup, availability load, and booking transaction; it cannot be repaired in
 the client with caching. The region pairing is a deployment checklist item and
 will be verified again with Vercel Speed Insights in Phase 8.
+
+## 2026-07-25 — Phase 3 idempotency purge completion
+
+The Phase 3 `purgeExpiredIdempotencyRecords` function already had tested deletion
+semantics, but no scheduler invoked it. Phase 5 adds the authenticated, daily
+`/api/cron/purge-idempotency` trigger without changing the function itself. It
+runs once per tenant under the normal RLS context and deletes only
+`IdempotencyRecord` rows, so availability-cache invalidation is not applicable.
+
+## 2026-07-25 — Shared transactional sender identity
+
+All v1 transactional email uses one verified application domain in the form
+`"Tenant name" <rezervace@EMAIL_FROM_DOMAIN>`. The tenant address is used only
+as `Reply-To`; a tenant never controls the `From` domain. SPF, DKIM and DMARC
+therefore need to be configured once for the application domain, and DMARC
+alignment is preserved because the visible From address belongs to that domain.
+
+## 2026-07-25 — Resend idempotency and retry policy
+
+The Resend Node SDK receives the key as
+`resend.emails.send(payload, { idempotencyKey })`, which sends the HTTP
+`Idempotency-Key` header. Resend keeps a key for 24 hours, with a 256-character
+maximum, and returns the original result only for the same request payload.
+`NotificationLog.id` is a UUID-sized, immutable key and is reused during stale
+`SENDING` recovery. This was verified in the Resend documentation on 2026-07-25.
+
+Transient delivery failures retry after 1, 5 and 25 minutes with +/-20% jitter;
+an explicit provider `Retry-After` takes precedence. Permanent failures are not
+retried, protecting the shared sender reputation.

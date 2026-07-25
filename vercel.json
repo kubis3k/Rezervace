@@ -1,0 +1,16 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/dispatch-notifications",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/purge-notifications",
+      "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/cron/purge-idempotency",
+      "schedule": "0 3 * * *"
+    }
+  ]
+}
