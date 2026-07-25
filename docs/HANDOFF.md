@@ -1,6 +1,6 @@
 # HANDOFF — Multi-tenant rezervační SaaS pro barbershopy
 
-<!-- CANONICAL · HANDOFF v1.0 · 2026-07-25 -->
+<!-- CANONICAL · HANDOFF v1.1 · 2026-07-25 -->
 
 > **Čti tento dokument celý, než napíšeš první řádek kódu.**
 >
@@ -149,7 +149,7 @@ Tohle je nejdůležitější sekce. Každý bod je buď oprava chyby, která se 
 ### 5.6 Tokeny a bezpečnost
 
 34. **`publicToken` se vrací VŽDY**, i klientovi bez e-mailu. Ten, kdo rezervaci vytvořil, na něj má nárok — takže bez e-mailu si odkaz uloží sám z potvrzovací obrazovky (kopírovací tlačítko + serverově generovaný QR).
-35. **Token jen v cestě, nikdy v query parametru.** Potvrzovací obrazovka je `/r/[token]?new=1`; samostatná potvrzovací adresa neexistuje. Jeden kanonický route = jedna plocha k zabezpečení.
+35. **Token jen v cestě, nikdy v query parametru.** Potvrzovací obrazovka je `/r/[token]?new=1`; samostatná potvrzovací adresa nesoucí token neexistuje. `/rezervace/hotovo` je jen retired redirect, který query parametry záměrně zahazuje, aby se z něj token nikdy nepropagoval dál (`src/app/(public)/rezervace/hotovo/page.tsx`). Jeden kanonický route = jedna plocha k zabezpečení.
 36. **Na `/r/*` a `/w/*`:** `Referrer-Policy: no-referrer` + `X-Robots-Tag: noindex, nofollow`; `rel="noreferrer noopener"` na každém outbound odkazu; analytika a error reporting scrubují token segment.
 37. **Žádná externí služba token nedostane** (QR generátory, zkracovače URL). QR se generuje serverově jako SVG.
 38. **Žádná registrace, login ani účet ve veřejném flow.** Identita = telefon, autorizace = token.
