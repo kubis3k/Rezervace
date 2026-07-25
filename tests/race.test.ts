@@ -15,8 +15,16 @@ import {
 import { createBooking } from "@/server/booking/createBooking";
 import { runWithTenantContext } from "@/server/tenancy/context";
 
-const runtimeUrl =
-  "postgresql://booking_app:booking_app@localhost:55432/barbershop?schema=public";
+// Must be the application (non-owner) role, because this file exercises the
+// EXCLUDE constraint through two independent connections. Read from the
+// environment rather than hardcoded: the dev database is a Neon branch, not a
+// local container (docs/DECISIONS.md).
+const runtimeUrl = process.env.DATABASE_URL;
+
+if (!runtimeUrl) {
+  throw new Error("DATABASE_URL is required for the booking race tests.");
+}
+
 const clientA = new PrismaClient({ datasources: { db: { url: runtimeUrl } } });
 const clientB = new PrismaClient({ datasources: { db: { url: runtimeUrl } } });
 let fixture: BookingFixture;
