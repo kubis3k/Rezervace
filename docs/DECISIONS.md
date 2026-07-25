@@ -100,3 +100,34 @@ transaction-query optimization is deferred until booking transaction p95
 exceeds 50 ms or the transaction performs more than 30 data queries. The
 important contention risk is transaction duration while the exclusion
 constraint is held, not the raw query count in isolation.
+
+## 2026-07-25 — Public wizard URL state
+
+The public wizard persists only the selected barber, service, local calendar
+date, and local display time in the URL. Its idempotency key is generated once
+per mounted wizard in memory and is never written to the URL, browser storage,
+or a cookie. Step changes use history replacement, so the browser Back action
+does not replay every intermediate selection.
+
+## 2026-07-25 — Public rate limiting
+
+Public availability and booking routes use Upstash Redis when its REST
+credentials are configured. The in-memory limiter is development-only and logs
+a loud warning; it is not a production fallback because separate serverless
+instances do not share its counters.
+
+## 2026-07-25 — Server-only management QR
+
+The no-email confirmation renders its management QR as SVG with `qrcode` in a
+server component. The booking token is never sent to an external QR service,
+and the QR package is absent from client chunks. Only copying the already
+rendered URL and adding an email require a small client component.
+
+## 2026-07-25 — Public slot-conflict presentation
+
+The booking core distinguishes `SLOT_INVALID` found during its pre-write
+availability revalidation from `SLOT_TAKEN` raised by an exclusion-constraint
+write race. Both responses can carry the same three alternatives. The public
+wizard intentionally presents both as the same recoverable slot-conflict flow;
+it must not discard alternatives merely because the competing booking
+committed before the request reached the write transaction.

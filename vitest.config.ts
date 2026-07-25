@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    exclude: ["tests/e2e/**", "node_modules/**"],
     fileParallelism: false,
     env: {
       DATABASE_URL:

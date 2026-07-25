@@ -12,6 +12,11 @@
 
 # testing
 /coverage
+/test-results
+/playwright-report
+
+# local tool scratch
+/.tmp
 
 # next.js
 /.next/

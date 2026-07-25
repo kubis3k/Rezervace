@@ -1,6 +1,6 @@
 # CANONICAL
 
-Version: 2026-07-25
+Version: 2026-07-25.2
 
 # BUILD FÁZE 4 — VEŘEJNÝ REZERVAČNÍ WIZARD
 
@@ -26,7 +26,7 @@ Ověř proti repozitáři. Cokoliv chybí → **zastav a nahlas**:
 - [ ] Chybové kódy včetně `INVALID_INPUT`, `CONSENT_REQUIRED`, `NOT_FOUND`
 - [ ] Middleware rozpoznává tenanta z hostu (Fáze 1)
 
-**Nové balíčky, které tady instalovat SMÍŠ** (a jen tyto): `@upstash/ratelimit`, `@upstash/redis`, `nanoid` (pokud ještě není), `axe-core` + `@axe-core/playwright` pro testy. Nic dalšího bez dotazu.
+**Nové balíčky, které tady instalovat SMÍŠ** (a jen tyto): `@upstash/ratelimit`, `@upstash/redis`, `nanoid` (pokud ještě není), `@playwright/test`, `axe-core` + `@axe-core/playwright`, `lighthouse`, `@next/bundle-analyzer`, `qrcode`. Poslední čtyři jako `devDependencies` s výjimkou `qrcode` (serverová runtime závislost, viz §4). Nic dalšího bez dotazu.
 
 **Schéma neměň.** Když ti chybí pole, zastav a nahlas.
 
@@ -195,6 +195,8 @@ Musí odpovědět na „co teď?", jinak roste podíl nedorazivších.
 **Klient BEZ e-mailu — tady se rozhoduje, jestli má vůbec self-service:**
 - Věta na rovinu: „Potvrzení ti nepřijde, e-mail jsi nezadal."
 - **Kopírovatelný odkaz na správu rezervace** (`/r/[token]`) s tlačítkem Kopírovat a QR kódem. Tohle je jediná cesta, jak se ke své rezervaci dostane.
+  - QR generuj **serverově jako SVG** (`qrcode.toString(url, { type: 'svg' })`) — potvrzovací obrazovka je server komponenta a token už zná. Klientský canvas nepoužívej, přidal by JS do bundlu, který je na limitu.
+  - **Nikdy** negeneruj QR externí službou. Rezervační token je autorizace; poslat ho třetí straně kvůli obrázku je nepřijatelné.
 - Jedno pole **„Doplnit e-mail"** s tlačítkem — poslední moment, kdy klient ještě neodešel. Doplnění updatuje `Client.email` a překlopí `NotificationLog` řádky ze `SKIPPED`/`NO_RECIPIENT` na `QUEUED`. Odesílání řeší Fáze 5, tady jen měníš stav fronty.
 
 ---
@@ -256,8 +258,8 @@ Chybové kódy mapuj na HTTP podle `docs/PHASE-3.md` §2.1. **Nikdy neprosákne 
 
 Cíle na `/rezervace`, mobil, Lighthouse:
 - **Performance ≥ 90**, **Accessibility ≥ 95**
-- LCP < 2,0 s, CLS < 0,05 (sticky bar je nejčastější příčina CLS — rezervuj mu místo od začátku)
-- Client JS na `/rezervace` **pod 120 kB gzip**. Napiš skutečnou hodnotu do reportu.
+- **LCP < 2,0 s při throttlingu Slow 4G**, CLS < 0,05 (sticky bar je nejčastější příčina CLS — rezervuj mu místo od začátku). **Tohle jsou závazné metriky.**
+- First Load JS na `/rezervace` **pod 140 kB**. Je to jen strop proti zanesení bundlu (nikdo neposílá lodash na klienta), ne cíl — Next.js framework chunk sám zabere kolem 90 kB, takže původní limit 120 kB dával aplikačnímu kódu nerealisticky málo místa. Napiš skutečnou hodnotu do reportu.
 
 Přístupnost konkrétně:
 - Při přechodu kroku přesuň focus na heading kroku (`tabIndex={-1}` + `.focus()`)
@@ -326,8 +328,8 @@ Testy:            X/Y (celý projekt X/Y)
 Playwright:       3/3 běhy stabilní
 Doba rezervace:   N s (limit 30)
 Lighthouse:       Perf N / A11y N  (limit 90 / 95)
-Client bundle:    N kB gzip na /rezervace (limit 120)
-LCP / CLS:        N s / N
+Client bundle:    N kB First Load JS na /rezervace (strop 140)
+LCP / CLS:        N s při Slow 4G / N   (limit 2,0 s / 0,05)
 
 Rozhodnutí mimo specifikaci:
   1. ...
