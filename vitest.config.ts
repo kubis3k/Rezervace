@@ -17,17 +17,17 @@ export default defineConfig({
     environment: "node",
     exclude: ["tests/e2e/**", "node_modules/**"],
     fileParallelism: false,
-    // The dev database is a remote Neon branch, so every query costs a network
-    // round trip instead of ~0 ms on a local socket. The concurrency suites
-    // (race.test.ts drives 20 sequential two-way races) need far more headroom
-    // than the 5 s default.
+    // The dev database is a remote Neon branch (eu-central-1), so every query
+    // costs a network round trip rather than ~0 ms on a local socket. An
+    // integration test that books, cancels and then dispatches runs through
+    // dozens of them, which does not fit the 5 s default.
     //
-    // This number is a symptom, not a fix: the branch currently lives in
-    // us-east-2 while development and the intended deployment are in Europe.
-    // Once the branch is in-region (HANDOFF §9, "region databáze musí odpovídat
-    // regionu deploymentu"), bring this back down.
-    testTimeout: 120_000,
-    hookTimeout: 120_000,
+    // 30 s is chosen to absorb in-region latency while staying tight enough
+    // that a real regression still surfaces as a red test rather than a slow
+    // one. It was 120 s while the branch was in us-east-2; if this ever needs
+    // raising again, check the branch region first (HANDOFF §9).
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     env: {
       // Deliberately NOT defaulted to a localhost container. The dev database is
       // a Neon branch (see docs/DECISIONS.md, "Neon dev branch instead of local

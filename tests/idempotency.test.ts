@@ -116,7 +116,16 @@ describe("booking idempotency", () => {
           ...bookingOptions(),
           beforeWrite: async () => {
             await barrier();
-            await new Promise((resolve) => setTimeout(resolve, 75));
+            // Scaffolding, not the assertion: both attempts meet at the barrier
+            // and this one then yields long enough for the blocker's INSERT to
+            // commit, so the loser is guaranteed to be the one that hits the
+            // EXCLUDE constraint. Against a remote database the blocker needs
+            // several round trips to get there, and the original 75 ms was
+            // shorter than that, which made the test flaky rather than wrong.
+            // Raising it does not relax anything below — the loser must still
+            // fail with SLOT_TAKEN, and the retry at 14:00 must still succeed,
+            // which is what proves the claim was released (HANDOFF §5.4/22).
+            await new Promise((resolve) => setTimeout(resolve, 750));
           },
         },
       ),
