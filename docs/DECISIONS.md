@@ -1,8 +1,41 @@
 # CANONICAL
 
-Version: 2026-07-25.1
+Version: 2026-07-25.2
 
 # Decisions
+
+## 2026-07-25 — Membership self-read RLS policy
+
+Sign-in has to answer "which tenants does this user belong to?" before any
+tenant is known, so `app.tenant_id` is necessarily unset at that point and the
+existing `tenant_isolation` policy on `Membership` matches no rows. The Prisma
+tenant-scope extension cannot help either, because it injects a `tenantId`
+filter — precisely what this lookup must not do. Without a change, the tenant
+switcher and in fact login itself are unimplementable.
+
+Migration `add_membership_last_active` therefore adds a second permissive
+policy, `membership_self_read`, as `FOR SELECT USING ("userId" =
+current_setting('app.user_id', true))`, alongside the untouched
+`tenant_isolation`. Permissive policies are OR-ed per command, so tenant-scoped
+reads keep behaving exactly as before and this one only ever adds the caller's
+own rows.
+
+This is knowingly the one read in the system where RLS is the sole isolation
+layer instead of the second of two (HANDOFF §5.1/1), which is why the grant is
+kept as narrow as possible: SELECT only, own rows only. Writes remain governed
+by `tenant_isolation`'s `WITH CHECK`. Access goes exclusively through
+`withUserTransaction()`, which uses the unextended client and sets the setting
+transaction-locally via `set_config(..., true)`.
+
+An absent `app.user_id` yields NULL from `current_setting(..., true)`, and
+`"userId" = NULL` is NULL, so a caller who forgets to set it sees zero rows
+rather than every row. That failure mode, the empty-string variant, and the
+SELECT-only restriction are asserted in `tests/adminSession.test.ts` and must
+stay asserted — this policy is the reason cross-tenant membership reads are
+safe.
+
+The `Membership.lastActiveAt` column added by the same migration is only an
+ordering hint for the switcher (PHASE-6A §2.3).
 
 ## 2026-07-24 — Nullable client phone after anonymization
 

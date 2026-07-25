@@ -6,9 +6,15 @@
 - status: running
 
 ## Kde jsme skončili (checkpoint)
-- poslední dokončený krok: VERIFIKACE HOTOVÁ. §8 celé + sweep rozporů (3 scouti, §5.1–5.7) + vlastní ověření 4 nálezů.
-- rozpracovaný soubor + řádek: —
-- další krok: čeká se na uživatele: (a) GitHub credentials pro push, (b) rozhodnutí, které z 10 nálezů opravit. NEZAKLÁDAT Fázi 6.
+- poslední dokončený krok: Fáze 6a zahájena. Zadání v `docs/PHASE-6A.md`, plán v `.claude/state/plan-6a.md` (9 inkrementů), prerequisites §0 všech 9 potvrzeno, HANDOFF opraven na v1.1.
+- rozpracovaný soubor + řádek: **I1 napsaný, NEOVĚŘENÝ.** `prisma/schema.prisma:127` (lastActiveAt), `prisma/migrations/20260725210000_add_membership_last_active/`, `src/server/db/prisma.ts` (withUserTransaction), `prisma/seed.mjs` (8 členství), `tests/adminSession.test.ts`, `docs/DECISIONS.md` v2026-07-25.2.
+- další krok: **nahodit Docker Desktop ručně**, pak `pnpm db:up && pnpm prisma migrate deploy && pnpm db:seed && pnpm test`. Až bude zeleno, I1 je hotový → pokračovat I2 (Auth.js v5, magic link přes NotificationService).
+
+## Rozhodnutí uživatele k fázi 6a (2026-07-25)
+- K6 → **autorizována RLS policy** `membership_self_read` (nad rámec §2.4). Zapsáno v DECISIONS.md.
+- K1 → **autorizováno přidat trojici** `CONFIRMED:COMPLETED:STAFF` do `transitions.ts` (patří do I5/I9, nad rámec §9/15).
+- K3+K4 → **autorizován actor-aware parametr** v `rescheduleBooking`: STAFF přeskočí lead time/horizont a zachová `priceCzk` z původní rezervace (patří do I4, nad rámec §7.3).
+- HANDOFF rozhodnutí 35 → převzata verze ze zipu, přeformulována podle reality, bump na v1.1. HOTOVO.
 
 ## Mapa poznání (co víme o codebase)
 - `src/lib/availability/compute.ts`: čisté jádro slotování, `gridOrigin` param na ř. 89

@@ -69,6 +69,55 @@ async function seed() {
     },
   });
 
+  const manager = await prisma.user.upsert({
+    where: { email: "manager@pepa.example.cz" },
+    update: { name: "Lucie Správná" },
+    create: {
+      email: "manager@pepa.example.cz",
+      name: "Lucie Správná",
+    },
+  });
+
+  const marekUser = await prisma.user.upsert({
+    where: { email: "marek@pepa.example.cz" },
+    update: { name: "Marek Holič" },
+    create: {
+      email: "marek@pepa.example.cz",
+      name: "Marek Holič",
+    },
+  });
+
+  const tomasUser = await prisma.user.upsert({
+    where: { email: "tomas@pepa.example.cz" },
+    update: { name: "Tomáš Střihač" },
+    create: {
+      email: "tomas@pepa.example.cz",
+      name: "Tomáš Střihač",
+    },
+  });
+
+  // Intentionally inconsistent fixture: role BARBER with no linked Barber row.
+  // PHASE-6A §3.2 requires this state to produce ForbiddenError rather than an
+  // empty list, and tests/adminSession.test.ts relies on it existing.
+  const orphanBarber = await prisma.user.upsert({
+    where: { email: "orphan@pepa.example.cz" },
+    update: { name: "Bývalý Barber" },
+    create: {
+      email: "orphan@pepa.example.cz",
+      name: "Bývalý Barber",
+    },
+  });
+
+  // Member of BOTH tenants, so the tenant switcher (§2.3) has something to switch.
+  const multiTenant = await prisma.user.upsert({
+    where: { email: "dvojrole@example.cz" },
+    update: { name: "Eva Dvojrole" },
+    create: {
+      email: "dvojrole@example.cz",
+      name: "Eva Dvojrole",
+    },
+  });
+
   const pepa = await prisma.tenant.create({
     data: {
       slug: "pepa",
@@ -129,10 +178,43 @@ async function seed() {
         role: Role.OWNER,
       },
       {
+        tenantId: pepa.id,
+        userId: manager.id,
+        role: Role.MANAGER,
+      },
+      {
+        tenantId: pepa.id,
+        userId: marekUser.id,
+        role: Role.BARBER,
+        barberId: marek.id,
+      },
+      {
+        tenantId: pepa.id,
+        userId: tomasUser.id,
+        role: Role.BARBER,
+        barberId: tomas.id,
+      },
+      {
+        // No barberId on purpose — see the orphanBarber comment above.
+        tenantId: pepa.id,
+        userId: orphanBarber.id,
+        role: Role.BARBER,
+      },
+      {
+        tenantId: pepa.id,
+        userId: multiTenant.id,
+        role: Role.MANAGER,
+      },
+      {
         tenantId: brno.id,
         userId: brnoOwner.id,
         role: Role.OWNER,
         barberId: brnoBarber.id,
+      },
+      {
+        tenantId: brno.id,
+        userId: multiTenant.id,
+        role: Role.MANAGER,
       },
     ],
   });

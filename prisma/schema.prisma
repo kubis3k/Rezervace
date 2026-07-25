@@ -119,11 +119,12 @@ model VerificationToken {
 }
 
 model Membership {
-  id       String  @id @default(cuid())
-  tenantId String
-  userId   String
-  role     Role
-  barberId String? @unique
+  id           String    @id @default(cuid())
+  tenantId     String
+  userId       String
+  role         Role
+  barberId     String?   @unique
+  lastActiveAt DateTime?
 
   tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)

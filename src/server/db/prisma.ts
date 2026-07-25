@@ -180,4 +180,34 @@ export async function withTenantTransaction<T>(
   });
 }
 
+export type UserTransactionClient = Omit<
+  typeof systemPrisma,
+  "$connect" | "$disconnect" | "$on" | "$transaction" | "$extends"
+>;
+
+/**
+ * Runs a callback with `app.user_id` set, so the `membership_self_read` RLS
+ * policy can answer "which tenants does this user belong to?".
+ *
+ * Deliberately uses the UNEXTENDED client: the tenant-scope extension would
+ * inject a `tenantId` filter, and at sign-in there is no tenant yet — that is
+ * the whole reason this path exists. RLS stays fully in force (the app role has
+ * no BYPASSRLS), so the self-read policy is the isolation boundary here.
+ *
+ * Use this ONLY for reading the caller's own memberships. Everything
+ * tenant-scoped goes through withTenantTransaction.
+ */
+export async function withUserTransaction<T>(
+  userId: string,
+  callback: (transaction: UserTransactionClient) => Promise<T>,
+): Promise<T> {
+  return systemPrisma.$transaction(async (transaction) => {
+    await transaction.$executeRaw`
+      SELECT set_config('app.user_id', ${userId}, true)
+    `;
+
+    return callback(transaction);
+  });
+}
+
 export { MissingTenantContextError };
