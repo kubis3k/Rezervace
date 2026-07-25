@@ -198,7 +198,8 @@ Klient je rozhodnutý, dostal „obsazeno" a je o klik od odchodu:
 
 ## 4. POTVRZOVACÍ OBRAZOVKA = `/r/[token]?new=1`
 
-**Samostatný route `/rezervace/hotovo` NEEXISTUJE.** Buď ho zruš, nebo z něj udělej redirect.
+**Samostatná potvrzovací adresa mimo `/r/[token]` NEEXISTUJE.** Historický vstup
+smí pouze bezpečně zahodit query a přesměrovat do wizardu.
 
 Důvod je bezpečnostní: token předávaný query parametrem uniká celou URL přes `Referer` při každém outbound requestu z té stránky (odkaz na mapy, `tel:` link, externí font, analytický beacon), Sentry standardně loguje URL, a kdyby se token dostal do sitemapy nebo ho někdo nasdílel, Google ho zaindexuje. Jeden kanonický route znamená jednu plochu k zabezpečení — a doplnění e-mailu, kopírovací odkaz i `.ics` patří tam, kde rezervace žije.
 

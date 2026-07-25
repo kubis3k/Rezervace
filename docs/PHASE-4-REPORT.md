@@ -1,6 +1,8 @@
-# FÁZE 4 — HOTOVO
+# CANONICAL
 
-Version: 2026-07-25
+Version: 2026-07-25.1
+
+# FÁZE 4 — HOTOVO
 
 Testy:            125/125 (25/25 souborů)
 Playwright:       10/10 scénářů zelených
@@ -16,23 +18,24 @@ LCP / CLS:        1,561 s při Slow 4G / 0 (limit 2,0 s / 0,05)
    skutečný write race vrací `SLOT_TAKEN`. Veřejný wizard obě odpovědi s
    alternativami zobrazuje stejným obnovitelným flow. Booking core zůstal beze
    změny.
-2. „Nejbližší volno“ na kartách barberů se před výběrem služby počítá jediným
-   bulk voláním pro nejkratší aktivní službu dostupnou všem zobrazeným barberům.
-   Loader nedělá cyklus přes barbery ani N+1 dotazy.
-3. Serverový QR je vykreslený jako SVG; do klienta se serializuje jen hotové SVG
+2. Serverový QR je vykreslený jako SVG; do klienta se serializuje jen hotové SVG
    a management URL. `qrcode`, `date-fns` ani `date-fns-tz` nejsou v client
    analyzer reportu.
 
-## Dodělávka po přijetí Fáze 4
+## Vyřešeno
 
-1. Nová rezervace končí přímo na `/r/[token]?new=1`; dřívější
-   `/rezervace/hotovo` bezpečně ignoruje legacy query a přesměruje do wizardu.
-2. `/r/*` a budoucí `/w/*` posílají `Referrer-Policy: no-referrer` a
-   `X-Robots-Tag: noindex, nofollow`. Outbound odkazy tokenové stránky mají
-   `rel="noreferrer noopener"`.
-3. `src/env.ts` v produkčním Vercel prostředí hard-failne bez obou Upstash
-   credentials; in-memory limiter zůstává jen pro neprodukční běhy.
-4. Karty barberů zobrazují jen denní informaci o dostupnosti, nikdy čas.
+1. Produkční env gate pro Upstash je hard fail: bez obou credentials se aplikace
+   v produkčním Vercel prostředí nespustí a in-memory limiter zůstává pouze pro
+   neprodukční běhy. Vyřešeno v commitu `76b3aa5`.
+2. Token již není předáván query parametrem: potvrzení používá jediný kanonický
+   route `/r/[token]?new=1`; tokenové stránky posílají `Referrer-Policy:
+   no-referrer` a `X-Robots-Tag: noindex, nofollow`, externí odkazy mají
+   `rel="noreferrer noopener"`. Vyřešeno v commitu `76b3aa5`.
+3. Karty barberů zobrazují jen denní informaci o dostupnosti, nikdy konkrétní
+   čas. Tím je nahrazená původní konvence výpočtu času pro nejkratší společnou
+   službu. Vyřešeno v commitu `76b3aa5`.
+4. Serverový redirect z historické potvrzovací adresy bezpečně zahazuje legacy
+   query a vrací uživatele do wizardu. Vyřešeno v commitu `76b3aa5`.
 
 ## Nalezené chyby ve specifikaci
 
@@ -45,18 +48,11 @@ LCP / CLS:        1,561 s při Slow 4G / 0 (limit 2,0 s / 0,05)
    sjednocení na UI by se tři dodané alternativy zahodily.
 3. §3.1 žádá nejbližší volno ještě před výběrem služby, ale dostupnost je
    definovaná pro konkrétní `serviceId` a služba mění délku i přiřazení barberů.
-   Specifikace neurčuje, pro kterou službu se karta počítá. Použitá konvence je
-   popsána výše a měla by být před Fází 6 kanonizovaná.
+   To bylo opraveno změnou konvence na denní dostupnost; konkrétní čas se před
+   volbou služby nezobrazuje.
 
 ## Co mě znepokojuje
 
-1. Produkční správnost IP limitu závisí na přítomnosti Upstash REST credentials.
-   Chybějící konfigurace je hlasitá, ale lokální fallback by se na více Vercel
-   instancích rozpadl na nezávislá počítadla. Deployment gate musí tyto proměnné
-   vyžadovat.
-2. Management token je autorizační údaj a potvrzovací stránka ho přijímá v query
-   parametru. Je potřeba před nasazením ověřit `Referrer-Policy`, analytiku a
-   error reporting, aby celé URL neunikalo do externích systémů.
-3. Lighthouse je laboratorní lokální měření nad produkčním buildem. Limit prošel
+1. Lighthouse je laboratorní lokální měření nad produkčním buildem. Limit prošel
    s rezervou, ale reálné LCP bude záviset na regionu databáze a cold startu
    dynamického tenant loaderu; po nasazení má následovat RUM/p75 kontrola.

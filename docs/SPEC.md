@@ -728,7 +728,7 @@ Každý handler: Zod parse → tenant kontext → business logika → typovaná 
 ```
 /                  landing: hero, služby s cenami, tým, otevírací doba, mapa, CTA
 /rezervace         4-krokový wizard (§14.2)
-/rezervace/hotovo  potvrzení + co bude následovat + přidat do kalendáře (.ics)
+/r/[token]?new=1  potvrzení + co bude následovat + přidat do kalendáře (.ics)
 /r/[token]         detail rezervace, zrušit, přesunout
 /w/[offerToken]    nabídka z waitlistu
 /gdpr, /podminky   statické

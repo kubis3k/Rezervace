@@ -1,3 +1,7 @@
+# CANONICAL
+
+Version: 2026-07-25.2
+
 # FÁZE 5 — CHECKPOINT REPORT
 
 Datum: 2026-07-25  

@@ -1,3 +1,7 @@
+# CANONICAL
+
+Version: 2026-07-25.1
+
 # Decisions
 
 ## 2026-07-24 — Nullable client phone after anonymization
